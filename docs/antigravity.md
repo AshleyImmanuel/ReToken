@@ -37,7 +37,7 @@ retoken exec -- sh -c "make 2>&1 | tee build.log"   # pipes and redirects need a
 ```
 
 - Output under 2 KB or 15 lines is printed unchanged.
-- Longer output keeps its first 8 and last 15 lines plus every error, failure, warning, stack frame and test-summary line, with a few lines of context after each failure. Removed runs become `... [N] lines elided (retoken) ...`.
+- Longer output keeps its first 8 and last 15 lines plus every error, failure, warning, stack frame and test-summary line, with a few lines of context after each failure. In repetitive output, unusual lines up to 12 lines above a failure (often the warning that caused it) and lines with phrases like "falling back", "timed out" or "could not" are kept too, the latter once per kind of line. Removed runs become `... [N] lines elided (retoken) ...`.
 - It only shortens output when that removes at least 25%. Otherwise it prints the original.
 - The full original is saved to `<data dir>/ccr` before anything is printed, and a `[ReToken: ...]` marker gives its handle. Originals that have not been stored again for 7 days are deleted the next time `retoken exec` stores one, or hourly by the proxy if it is running.
 - The exit code is the command's own, so the agent still sees failures.

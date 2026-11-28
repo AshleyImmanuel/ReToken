@@ -41,7 +41,19 @@ Headless Claude Code benchmark (Claude Sonnet, Claude Code 2.1, November 2026). 
 | ReToken | $0.0329 | 4.33 | 12.8 | 826 |
 | **ReToken + terse mode** | **$0.0302 (−29%)** | **3.78** | **11.4** | **719** |
 
-This is a small sample of short tasks, so treat the numbers as indicative. A benchmark on long, log-heavy sessions has not been run yet. The harness is in [`benchmarks/`](benchmarks/README.md) so you can re-run it yourself.
+This is a small sample of short tasks, so treat the numbers as indicative. The harness is in [`benchmarks/`](benchmarks/README.md) so you can re-run it yourself.
+
+**Long, log-heavy sessions.** A second benchmark (Claude Sonnet, November 2026) gave headless Claude Code four tasks on a Python project with noisy test runs and a 23,000-character request log, three runs each. To measure ReToken itself rather than the detour through a proxy, it is compared with the same proxy and retrieval tool with every optimization switched off. All 48 runs produced a correct fix.
+
+| Task | Proxy, optimizations off | ReToken | ReToken + terse mode |
+| :--- | ---: | ---: | ---: |
+| Fix three bugs, re-running the test suite after each fix | $0.223 | $0.151 (−32%) | $0.154 (−31%) |
+| Find a crash in a 23,000-character log | $0.113 | $0.113 (0%) | $0.103 (−9%) |
+| Read every module and write docs | $0.150 | $0.149 (0%) | $0.149 (0%) |
+| All three in one session | $0.295 | $0.269 (−9%) | $0.241 (−18%) |
+| **Average per run** | **$0.195** | **$0.170 (−13%)** | **$0.162 (−17%)** |
+
+These savings come on top of Claude Code's own prompt caching. The biggest change is in cache writes (−21%, against −6% for cache reads), because trimmed output never enters the cache in the first place. Where the agent already filters output itself (`| tail -50`) or reads files it has not seen yet, ReToken leaves the text alone and saves nothing. Three runs per task is a small sample, and this harness is not in the repository yet.
 
 ## Quick start
 
@@ -139,6 +151,15 @@ retoken doctor   # proxy status, config, storage and provider connectivity
 retoken stats    # tokens saved, cache hit ratio, bytes transferred
 ```
 
+**4. Stay up to date**
+
+```bash
+retoken update --check   # is there a newer release?
+retoken update           # install it and restart the running proxy onto it
+```
+
+The running proxy also checks GitHub once a day and installs new releases by itself; see [Updates](#updates).
+
 Prefer to let an agent set it up? Ask it: *"Read AI_INSTALL.md in https://github.com/AshleyImmanuel/ReToken and integrate ReToken after showing me what will change."* [`AI_INSTALL.md`](AI_INSTALL.md) also covers verification and rollback.
 
 ## How it works
@@ -155,7 +176,7 @@ flowchart LR
 ```
 
 1. **The model always sees what it is reading.** A file read reaches the model in full on the turn it is read. Only after the model has moved on does a large file shrink to an outline (signatures, types, exact line numbers) with a handle to the original.
-2. **Noise goes, failures stay.** Large build, test and log output is shortened, but errors, assertion details and test summaries are always kept. Large uniform JSON arrays keep their first and last items, any error items and statistical outliers. Exact repeats of earlier tool output become a reference to the first copy.
+2. **Noise goes, failures stay.** Large build, test and log output is shortened, but errors, assertion details and test summaries are always kept, along with the unusual line a few lines above a crash that often explains it (an untagged "falling back to…" or "timed out"). Large uniform JSON arrays keep their first and last items, any error items and statistical outliers. Exact repeats of earlier tool output become a reference to the first copy.
 3. **Lossy only when reversible.** Lossy changes are applied only when the agent exposes the `retoken_retrieve` tool. Without it, ReToken makes lossless changes only. User prompts, system instructions, assistant history, tool definitions and code comments are never altered.
 4. **Prompt caches stay warm.** Each tool result changes at most once, so history stays byte-stable. ReToken places Anthropic cache breakpoints (following the client's TTL, including a rolling breakpoint on the conversation tail) and orders OpenAI tools deterministically, so repeated history is billed at the cached rate. For Gemini, ReToken adds no cache markers; Gemini's own implicit prefix caching, where the model supports it, benefits from the same byte-stable history.
 5. **Optional terse mode.** Asks the model for short prose replies while keeping code, commands and tool inputs unchanged.
@@ -180,6 +201,7 @@ ReToken reads `retoken.json`, `.retoken.json` or `.retoken/config.json` from the
 | `upstream_timeout_secs` | `RETOKEN_UPSTREAM_TIMEOUT_SECS` | `60` | Connect and idle-read timeout to the provider |
 | `allowed_upstream_hosts` | `RETOKEN_ALLOWED_UPSTREAM_HOSTS` | any public host | Allowlist for custom upstreams |
 | `gemini_base_url` | `RETOKEN_GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com` | Upstream for Gemini API requests |
+| `auto_update` | `RETOKEN_AUTO_UPDATE` | `install` | Daily update check: `install` (download, verify, restart), `notify` (log only) or `off` |
 
 Set `compression_enabled` and `prompt_caching_enabled` to `false` for a byte-for-byte pass-through. The full list, including memory limits, is in [`AI_INSTALL.md`](AI_INSTALL.md#step-4-choose-settings-optional).
 
@@ -195,7 +217,23 @@ Set `compression_enabled` and `prompt_caching_enabled` to `false` for a byte-for
 | `retoken stats` | Show live token savings, cache hit ratio and data transferred |
 | `retoken cache [status\|clear\|invalidate <key>]` | Inspect or clear the response cache |
 | `retoken analyze [path]` | Symbol scan and dependency graph for Rust, Python and TypeScript/JavaScript |
+| `retoken update [--check] [--from <path>]` | Install the latest release (or a local build) and restart the running proxy onto it |
 | `retoken init [--antigravity]` | Add a Claude Code project skill (`.claude/skills/retoken/SKILL.md`); with `--antigravity`, also an Antigravity rule (`.agents/rules/retoken.md`) |
+
+## Updates
+
+`retoken update` installs the newest release over the installed binary and moves the running proxy onto it. `retoken update --check` only reports, `--from <path>` installs a binary you built yourself, `--no-restart` leaves the running proxy alone, and `--force` reinstalls the current release.
+
+The proxy does the same by itself: about two minutes after it starts and then once a day, it asks GitHub for the latest release. With the default `auto_update: install` it installs a newer release and restarts; with `notify` it only logs that one is available; `off` stops the check.
+
+What an update does:
+
+1. Downloads this platform's archive and `checksums.txt` from the repository's GitHub release over HTTPS, and refuses the archive if its SHA-256 does not match.
+2. Runs the new binary's `--version` and refuses it unless it reports the release's version, so a broken or mislabelled build is never installed.
+3. Renames the current binary to `retoken.old` (`retoken.old.exe` on Windows) next to it and puts the new one in its place. Programs already running from the old file, such as `retoken mcp`, keep running.
+4. Starts the new proxy, which takes over the port as soon as the old one stops accepting connections. The old proxy finishes the requests it is serving (for up to 10 minutes), then exits. Agents see at most a moment of refused connections.
+
+Builds inside a Cargo `target/` directory never update themselves, and automatic updates only ever move to a newer version. `RETOKEN_UPDATE_API` points the check at a mirror of the GitHub releases API. To go back, stop the proxy and rename `retoken.old` to `retoken`. If the binary sits in a directory you cannot write to without `sudo`, the update fails and logs why; install there by hand or set `auto_update` to `notify`.
 
 ## Security and privacy
 
@@ -204,6 +242,7 @@ Set `compression_enabled` and `prompt_caching_enabled` to `false` for a byte-for
 - **Credential-aware caching.** Cache keys include a SHA-256 fingerprint of the credentials and client headers, so one key's responses are never served to another. Requests that sample (temperature omitted or above zero without a seed, or `n > 1`) are not cached unless you send `x-retoken-cache-stochastic: true`.
 - **Bounded memory.** Request and buffered response bodies are capped at 10 MB, and the response cache at 1,024 entries and 256 MB by default.
 - **Keys stay out of logs.** Gemini API keys sent as a `?key=` URL parameter are redacted from log lines and error messages.
+- **Verified updates.** Updates come only from this repository's GitHub releases, must match the SHA-256 in the release's `checksums.txt`, and never downgrade on their own. The restart endpoint used by `retoken update` requires a custom header that web pages cannot send, so a site you visit cannot restart the proxy.
 - **Local retention.** Originals of shortened output are stored under `<data dir>/ccr` and deleted after 7 days unused.
 
 To report a vulnerability, see [`SECURITY.md`](SECURITY.md).

@@ -28,6 +28,8 @@ If not installed:
   ```
 - Binary location: `target/release/retoken` (or `target/release/retoken.exe` on Windows). Ask the user before copying it onto the PATH (for example `~/.cargo/bin`).
 
+If it is already installed, do not reinstall it. To move an existing install to the latest release, run `retoken update` (it also restarts the running proxy); `retoken update --from target/release/retoken` installs a local build instead. The proxy updates itself daily unless `auto_update` is `off` or `notify` (see Step 4); tell the user about this default.
+
 ### Step 2: Route the Agent Through the Proxy
 
 Preferred method for CLI agents: `retoken wrap`.
@@ -104,6 +106,7 @@ Defaults suit most users. Settings come from `retoken.json`, `.retoken.json` or 
 | `cache_ttl_secs` / `RETOKEN_CACHE_TTL_SECS` | `300` | Response cache lifetime. |
 | `ccr_enabled` / `RETOKEN_CCR_ENABLED` | `false` | Proxy-side recovery for non-streaming Anthropic requests without an MCP retrieval tool. |
 | `port` / `RETOKEN_PORT` | `8888` | Listen port (always loopback). Update base URLs if changed. |
+| `auto_update` / `RETOKEN_AUTO_UPDATE` | `install` | Daily check for a new GitHub release: `install` downloads it, verifies its SHA-256 and restarts the proxy on it; `notify` only logs; `off` disables the check. Ask the user if they want automatic installs. |
 | env only: `RETOKEN_DATA_DIR` | `%LOCALAPPDATA%\ReToken` (Windows), `~/.retoken` (macOS/Linux) | Where elided originals are stored (`ccr/`). |
 | env only: `RETOKEN_CCR_SIZE_THRESHOLD` | `2048` | Minimum bytes before command output can be elided. |
 
@@ -149,6 +152,7 @@ To completely uninstall or revert ReToken routing:
    - Remove the custom base URL entries (`http://127.0.0.1:8888/v1`) from `.vscode/settings.json` or `.cursor/settings.json`.
 4. **Stop the Proxy Daemon**:
    - Terminate the background `retoken run` process or close its terminal.
+   - To undo only the last update instead, stop the proxy and rename `retoken.old` (`retoken.old.exe` on Windows), kept next to the binary, back to `retoken`; set `auto_update` to `off` or `notify` so it is not updated again.
 5. **Remove Cache and Storage (Optional)**:
    - Run `retoken cache clear` to purge the live gateway's in-memory response cache.
    - Delete `<data dir>/ccr` (see Step 4) to remove stored originals of elided tool output.

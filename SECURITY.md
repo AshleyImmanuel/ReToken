@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes go into the latest release. Please upgrade before reporting an issue you found on an older version.
+Security fixes go into the latest release. A running proxy installs new releases by itself within a day (unless `auto_update` is `off` or `notify`); `retoken update` installs one immediately. Please upgrade before reporting an issue you found on an older version.
 
 ## Reporting a vulnerability
 
@@ -18,3 +18,4 @@ ReToken is a local proxy that handles API credentials and source code, so these 
 - Server-side request forgery through custom upstream URLs.
 - Credentials or request content leaking across cache keys, into logs, or to any host other than the configured provider.
 - Unbounded memory or disk use from crafted requests or upstream responses.
+- The update path (`retoken update` and the proxy's auto-update): anything that gets a binary installed without a matching release checksum, causes a downgrade, or lets a web page trigger `/_retoken/restart`.

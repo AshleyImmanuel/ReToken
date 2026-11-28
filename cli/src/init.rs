@@ -30,7 +30,7 @@ trigger: always_on
 
 # ReToken
 
-Run commands that print a lot of output (builds, test suites, installs, linters) as `retoken exec -- <command>`, for example `retoken exec -- cargo test`. It prints short output unchanged. Long output keeps its first and last lines and every error, failure, warning and test-summary line; the exit code is the command's own.
+Run commands that print a lot of output (builds, test suites, installs, linters) as `retoken exec -- <command>`, for example `retoken exec -- cargo test`. It prints short output unchanged. Long output keeps its first and last lines, every error, failure, warning and test-summary line, and unusual lines just above a failure; the exit code is the command's own.
 
 When the output ends with a `[ReToken: ... handle "ccr:..." ...]` marker, call the `retoken_retrieve` tool with that handle if you need lines that were removed. Pass `pattern` or `start_line` and `end_line` to fetch only part. Never guess removed content.
 
