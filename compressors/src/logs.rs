@@ -1,4 +1,5 @@
 use regex::Regex;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use tracing::debug;
 
@@ -22,8 +23,60 @@ static FAILURE_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Lines kept after each failure line (see [`FAILURE_LINE_RE`]).
 const FAILURE_CONTEXT_AFTER: usize = 4;
-/// Lines kept before each failure line.
+/// The line right before each failure line is always kept.
 const FAILURE_CONTEXT_BEFORE: usize = 1;
+/// How far above a failure line to look for the warning that caused it. Within this window,
+/// every line that is not routine (see [`ROUTINE_SHAPE_COUNT`]) is kept, so an untagged
+/// "pool exhausted, falling back to sync mode" a few lines above a traceback survives.
+const CAUSE_WINDOW: usize = 12;
+/// A line whose shape (see [`line_shape`]) occurs at least this many times in the log is
+/// routine output: progress lines, passing tests, request logs.
+const ROUTINE_SHAPE_COUNT: usize = 3;
+/// A one-off line only stands out against a repetitive background. Below this share of
+/// routine lines the output is prose or source code, where every line is unique and words
+/// like "invalid" or "cannot" are ordinary, so the cause window and trouble phrases stay off.
+const MIN_ROUTINE_SHARE: f64 = 0.5;
+
+/// Untagged phrases that usually mean something went wrong, even without ERROR or WARN.
+static TROUBLE_PHRASE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(deprecated|falling back|fallback to|retrying|timed out|could not|couldn't|cannot|can't|unable to|refused|denied|not found|no such file|missing|invalid|unexpected|out of memory|exhausted|aborted|killed)\b",
+    )
+    .expect("TROUBLE_PHRASE_RE must compile")
+});
+
+/// True for a rule line that separates report sections (`======`, `------`, `______`).
+fn is_separator(line: &str) -> bool {
+    let t = line.trim();
+    t.len() >= 8
+        && t.chars()
+            .all(|c| matches!(c, '=' | '-' | '_' | '*' | '~' | '#'))
+}
+
+/// The shape of a line: each run of word characters (letters, digits, `_ . : / \ -`)
+/// becomes `w`, punctuation and spacing stay. Lines printed by the same statement share a
+/// shape, so `test_a (t.T.test_a) ... ok` and `test_b (t.T.test_b) ... ok` both read
+/// `w (w) w w`, while a one-off message has a shape of its own.
+fn line_shape(line: &str) -> String {
+    let mut shape = String::with_capacity(16);
+    let mut in_word = false;
+    for c in line.trim().chars() {
+        if c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '/' | '\\' | '-') {
+            if !in_word {
+                shape.push('w');
+                in_word = true;
+            }
+        } else {
+            in_word = false;
+            if !c.is_whitespace() {
+                shape.push(c);
+            } else if !shape.ends_with(' ') {
+                shape.push(' ');
+            }
+        }
+    }
+    shape
+}
 
 /// Pre-filter literal set for fast rejection. If the lowercased line contains
 /// none of these, it cannot match the full regex -- skip the expensive match.
@@ -109,15 +162,54 @@ pub fn compress_logs_heuristic(log: &str, keep_head: usize, keep_tail: usize) ->
     for item in keep.iter_mut().take(n).skip(n.saturating_sub(keep_tail)) {
         *item = true;
     }
+    // Routine lines: shapes the log repeats.
+    let failures: Vec<usize> = (0..n)
+        .filter(|&i| FAILURE_LINE_RE.is_match(lines[i]))
+        .collect();
+    let shapes: Vec<String> = lines.iter().map(|l| line_shape(l)).collect();
+    let mut shape_counts: HashMap<&str, usize> = HashMap::new();
+    for s in &shapes {
+        *shape_counts.entry(s.as_str()).or_default() += 1;
+    }
+    let is_routine = |i: usize| {
+        lines[i].trim().is_empty() || shape_counts[shapes[i].as_str()] >= ROUTINE_SHAPE_COUNT
+    };
+    let nonblank = lines.iter().filter(|l| !l.trim().is_empty()).count().max(1);
+    let routine = (0..n)
+        .filter(|&i| !lines[i].trim().is_empty() && is_routine(i))
+        .count();
+    let repetitive = routine as f64 / nonblank as f64 >= MIN_ROUTINE_SHARE;
+
     // Signal lines, plus context around each failure line
+    let mut trouble_shapes_seen: HashSet<&str> = HashSet::new();
     for (i, line) in lines.iter().enumerate() {
         if is_important_line(line) || LOG_MARKER_RE.is_match(line) {
             keep[i] = true;
+        } else if repetitive && TROUBLE_PHRASE_RE.is_match(line) {
+            // An untagged trouble line is kept once per shape: a retry loop printing
+            // "connection refused, retrying" 200 times costs one line, not 200.
+            let first_of_shape = trouble_shapes_seen.insert(shapes[i].as_str());
+            keep[i] = first_of_shape || !is_routine(i);
         }
-        if FAILURE_LINE_RE.is_match(line) {
-            let from = i.saturating_sub(FAILURE_CONTEXT_BEFORE);
-            let to = (i + FAILURE_CONTEXT_AFTER).min(n - 1);
-            keep[from..=to].iter_mut().for_each(|k| *k = true);
+    }
+    for &i in &failures {
+        let from = i.saturating_sub(FAILURE_CONTEXT_BEFORE);
+        let to = (i + FAILURE_CONTEXT_AFTER).min(n - 1);
+        keep[from..=to].iter_mut().for_each(|k| *k = true);
+        if !repetitive {
+            continue;
+        }
+        // The cause is often a few lines up and says neither ERROR nor WARN: keep whatever
+        // in that window is not routine output.
+        // The look-back stops at a separator (`=====`, `-----`) or an earlier failure line:
+        // what lies beyond belongs to another failure report, already kept on its own.
+        for j in (i.saturating_sub(CAUSE_WINDOW)..i).rev() {
+            if is_separator(lines[j]) || FAILURE_LINE_RE.is_match(lines[j]) {
+                break;
+            }
+            if !is_routine(j) {
+                keep[j] = true;
+            }
         }
     }
 
@@ -242,6 +334,108 @@ mod tests {
         let out = compress_logs(&log);
         assert!(!out.contains("test t58 ... ok"));
         assert!(!out.contains("test u1 ... ok"));
+    }
+
+    #[test]
+    fn keeps_untagged_cause_above_a_failure() {
+        // The cause says neither ERROR nor WARN and sits several lines above the traceback.
+        let mut log: String = (0..80)
+            .map(|i| format!("INFO 12:00:{i:02} handled request req-{i} in 3ms\n"))
+            .collect();
+        log.push_str("pool at 64/64 connections, switching to sync mode\n");
+        for i in 0..5 {
+            log.push_str(&format!(
+                "INFO 12:01:{i:02} handled request req-x{i} in 9ms\n"
+            ));
+        }
+        log.push_str("Traceback (most recent call last):\n");
+        log.push_str("  File \"app/db.py\", line 88, in query\n");
+        log.push_str("RuntimeError: deadlock detected\n");
+        log.push_str(
+            &(0..40)
+                .map(|i| format!("INFO 12:02:{i:02} handled request req-y{i} in 2ms\n"))
+                .collect::<String>(),
+        );
+
+        let out = compress_logs(&log);
+        assert!(
+            out.contains("switching to sync mode"),
+            "cause dropped:\n{out}"
+        );
+        assert!(out.contains("RuntimeError: deadlock detected"));
+        // Routine request lines in the window are still elided.
+        assert!(!out.contains("req-x1 "), "routine line kept:\n{out}");
+        assert!(!out.contains("req-40 "));
+        assert!(out.len() < log.len() / 3);
+    }
+
+    #[test]
+    fn keeps_untagged_trouble_phrases_anywhere() {
+        let mut log: String = (0..60).map(|i| format!("step {i} done\n")).collect();
+        log.push_str("config.toml not found, falling back to defaults\n");
+        log.push_str("cache key is deprecated; use cache_dir\n");
+        log.push_str(
+            &(60..120)
+                .map(|i| format!("step {i} done\n"))
+                .collect::<String>(),
+        );
+
+        let out = compress_logs(&log);
+        assert!(out.contains("falling back to defaults"));
+        assert!(out.contains("is deprecated"));
+        assert!(!out.contains("step 30 done"));
+    }
+
+    #[test]
+    fn repeated_trouble_lines_cost_one_line() {
+        let mut log: String = (0..20).map(|i| format!("step {i} done\n")).collect();
+        for i in 0..200 {
+            log.push_str(&format!(
+                "attempt {i}: connection refused, retrying in 1s\n"
+            ));
+        }
+        log.push_str("connected\n");
+        log.push_str(
+            &(20..40)
+                .map(|i| format!("step {i} done\n"))
+                .collect::<String>(),
+        );
+
+        let out = compress_logs(&log);
+        assert!(out.contains("attempt 0: connection refused"));
+        assert!(!out.contains("attempt 100: connection refused"));
+        assert!(out.len() < log.len() / 5);
+    }
+
+    #[test]
+    fn source_code_gets_no_cause_window() {
+        // Printed source: every line unique, "Error" and "invalid" are ordinary words.
+        let code: String = (0..60)
+            .map(|i| match i % 6 {
+                0 => format!("def validate_field_{i}(value):"),
+                1 => format!("    \"\"\"Reject invalid field {i}.\"\"\""),
+                2 => format!("    if value is None or len(value) > {i}:"),
+                3 => format!("        raise OrderError(\"field_{i} cannot be empty\")"),
+                4 => format!("    return value.strip()[:{i}]"),
+                _ => String::new(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let old_style = compress_logs_heuristic(&code, 8, 15);
+        assert!(!old_style.contains("Reject invalid field 31"));
+        assert!(!old_style.contains("return value.strip()[:28]"));
+    }
+
+    #[test]
+    fn line_shapes_group_repeated_output() {
+        assert_eq!(
+            line_shape("test_a (tests.T.test_a) ... ok"),
+            line_shape("test_validate_zip (tests.test_orders.T.test_validate_zip) ... ok")
+        );
+        assert_ne!(
+            line_shape("INFO handled request req-1 in 3ms"),
+            line_shape("pool at 64/64 connections, switching to sync mode")
+        );
     }
 
     #[test]
