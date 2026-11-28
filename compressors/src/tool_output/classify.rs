@@ -49,7 +49,8 @@ pub fn is_ranged_read(call: &ToolCall) -> bool {
         || command_text(&call.input).is_some_and(|cmd| cmd.contains("sed -n"))
 }
 
-/// True if a pipeline segment's program prints file contents (`cat`, `sed -n`, `Get-Content`...).
+/// True if the command shows file contents (`cat`, `sed -n`, `Get-Content`...): every command
+/// in it that prints is a read (see [`is_read_command`]) and at least one prints a file.
 fn prints_file(cmd: &str) -> bool {
     const FILE_PRINTERS: &[&str] = &[
         "cat",
@@ -64,10 +65,10 @@ fn prints_file(cmd: &str) -> bool {
         "get-content",
         "gc",
     ];
-    cmd.split(['|', ';', '&', '\n'])
-        .filter_map(|segment| segment.split_whitespace().next())
-        .map(program_name)
-        .any(|p| FILE_PRINTERS.contains(&p.as_str()))
+    is_read_command(cmd)
+        && output_programs(cmd)
+            .iter()
+            .any(|p| FILE_PRINTERS.contains(&p.as_str()))
 }
 
 /// Lowercase program name without directory or `.exe`.
@@ -117,7 +118,14 @@ fn command_text(input: &Value) -> Option<String> {
     }
 }
 
-/// True if any pipeline segment of the command prints file contents or search results.
+/// True if the command's output is content the agent asked to read: every command in it
+/// that prints something shows file contents, search results or git output.
+///
+/// A chain mixing reads with other commands is command output: in
+/// `sed -i 's/a/b/' x.py && python -m pytest -v` or `pytest; ls | grep -v cache`, the test
+/// log is what fills the result. A pipeline is judged by the stage that shapes its output,
+/// so `cargo test 2>&1 | tail -40` is a read (the agent chose those lines) and
+/// `cat log.txt | python summarize.py` is not.
 fn is_read_command(cmd: &str) -> bool {
     const READ_COMMANDS: &[&str] = &[
         "cat",
@@ -140,21 +148,176 @@ fn is_read_command(cmd: &str) -> bool {
         "sls",
         "jq",
         "diff",
-    ];
-    cmd.split(['|', ';', '&', '\n']).any(|segment| {
-        let Some(first) = segment.split_whitespace().next() else {
-            return false;
-        };
-        let program = first
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(first)
-            .trim_end_matches(".exe")
-            .to_ascii_lowercase();
         // git output (status, log, diff, show, blame) is structured information the agent
         // asked for, not build noise.
-        program == "git" || READ_COMMANDS.contains(&program.as_str())
+        "git",
+    ];
+    let programs = output_programs(cmd);
+    !programs.is_empty() && programs.iter().all(|p| READ_COMMANDS.contains(&p.as_str()))
+}
+
+/// For each command of a sequence that prints something, the program that shapes what it
+/// prints: the last stage of its pipeline, looking through pass-through filters
+/// (`... | Select-Object -First 20` shows what came before it). Commands that print nothing
+/// (`cd`, `sed -i`, `echo ---`) are left out.
+fn output_programs(cmd: &str) -> Vec<String> {
+    /// Stages that reorder or trim their input without changing what kind of text it is.
+    const PASS_THROUGH: &[&str] = &[
+        "select-object",
+        "select",
+        "sort",
+        "sort-object",
+        "uniq",
+        "cut",
+        "tr",
+        "column",
+        "wc",
+        "measure-object",
+        "out-string",
+        "format-table",
+        "ft",
+        "format-list",
+        "fl",
+        "out-host",
+    ];
+    parse_command(cmd)
+        .iter()
+        .filter_map(|pipeline| {
+            let stage = pipeline
+                .iter()
+                .rev()
+                .find(|stage| {
+                    stage_program(stage).is_some_and(|p| !PASS_THROUGH.contains(&p.as_str()))
+                })
+                .or_else(|| pipeline.first())?;
+            let program = stage_program(stage)?;
+            (!is_silent(&program, stage)).then_some(program)
+        })
+        .collect()
+}
+
+/// True if the stage prints nothing worth classifying: it changes directory, edits in place,
+/// moves files, or echoes a separator.
+fn is_silent(program: &str, words: &[String]) -> bool {
+    const SILENT: &[&str] = &[
+        "cd",
+        "pushd",
+        "popd",
+        "set-location",
+        "sl",
+        "export",
+        "set",
+        "source",
+        ".",
+        "mkdir",
+        "cp",
+        "mv",
+        "rm",
+        "touch",
+        "echo",
+        "printf",
+        "write-output",
+        "write-host",
+        "true",
+        ":",
+        "clear",
+        "cls",
+    ];
+    SILENT.contains(&program)
+        || (program == "sed"
+            && words
+                .iter()
+                .any(|w| w.starts_with("-i") || w.starts_with("--in-place")))
+}
+
+/// The program a pipeline stage runs, skipping leading `NAME=value` assignments.
+fn stage_program(words: &[String]) -> Option<String> {
+    words
+        .iter()
+        .find(|w| !is_assignment(w))
+        .map(|w| program_name(w))
+}
+
+/// True for a shell variable assignment word (`RUST_LOG=debug`).
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     })
+}
+
+/// Splits a shell command into its sequenced commands (`;`, `&&`, `||`, newline, background
+/// `&`), each a pipeline of stages, each a list of words. Quotes group words and hide
+/// operators; redirections such as `2>&1` and `&>file` stay words; a PowerShell call
+/// operator (`& "C:\Program Files\x.exe" ...`) is dropped.
+fn parse_command(cmd: &str) -> Vec<Vec<Vec<String>>> {
+    #[derive(Default)]
+    struct Parser {
+        sequence: Vec<Vec<Vec<String>>>,
+        pipeline: Vec<Vec<String>>,
+        stage: Vec<String>,
+        word: String,
+    }
+    impl Parser {
+        fn end_word(&mut self) {
+            if !self.word.is_empty() {
+                self.stage.push(std::mem::take(&mut self.word));
+            }
+        }
+        fn end_stage(&mut self) {
+            self.end_word();
+            if !self.stage.is_empty() {
+                self.pipeline.push(std::mem::take(&mut self.stage));
+            }
+        }
+        fn end_command(&mut self) {
+            self.end_stage();
+            if !self.pipeline.is_empty() {
+                self.sequence.push(std::mem::take(&mut self.pipeline));
+            }
+        }
+    }
+
+    let mut p = Parser::default();
+    let mut quote: Option<char> = None;
+    let mut prev = '\0';
+    let mut chars = cmd.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else {
+                p.word.push(c);
+            }
+            prev = c;
+            continue;
+        }
+        match c {
+            '\'' | '"' => quote = Some(c),
+            ';' | '\n' => p.end_command(),
+            '|' if chars.peek() == Some(&'|') => {
+                chars.next();
+                p.end_command();
+            }
+            '|' => {
+                if chars.peek() == Some(&'&') {
+                    chars.next(); // `|&`: pipe stdout and stderr
+                }
+                p.end_stage();
+            }
+            '&' if chars.peek() == Some(&'&') => {
+                chars.next();
+                p.end_command();
+            }
+            '&' if prev == '>' || prev == '<' || chars.peek() == Some(&'>') => p.word.push(c),
+            '&' if p.stage.is_empty() && p.word.is_empty() => {} // PowerShell call operator
+            '&' => p.end_command(),
+            c if c.is_whitespace() => p.end_word(),
+            c => p.word.push(c),
+        }
+        prev = c;
+    }
+    p.end_command();
+    p.sequence
 }
 
 #[cfg(test)]
@@ -181,6 +344,58 @@ mod tests {
         assert!(is_read_command("git status"));
         assert!(is_read_command("git log --stat -30"));
         assert!(!is_read_command("cargo test --workspace"));
+    }
+
+    #[test]
+    fn chains_mixing_reads_and_commands_are_command_output() {
+        // The agent's usual edit-then-test step: the test log fills the result.
+        assert!(!is_read_command(
+            "sed -i 's/qty > min_qty/qty >= min_qty/' shopcore/pricing.py && python -m unittest discover -v 2>&1"
+        ));
+        assert!(!is_read_command(
+            "python -m unittest discover -v 2>&1; ls -R . | grep -v pycache"
+        ));
+        assert!(!is_read_command("cd /repo && npm test"));
+        assert!(!is_read_command("RUST_LOG=debug cargo test 2>&1"));
+        assert!(!is_read_command("cat log.txt | python summarize.py"));
+        assert!(!is_read_command(
+            r#"& "C:\Program Files\Python\python.exe" -m pytest -q"#
+        ));
+        // Operators inside quotes are not operators.
+        assert!(!is_read_command(
+            r#"python -c "print('a; cat b | grep c')""#
+        ));
+        assert!(!is_read_command("cd /repo"));
+    }
+
+    #[test]
+    fn reads_stay_reads_when_chained_or_filtered() {
+        assert!(is_read_command("cat a.py && cat b.py"));
+        assert!(is_read_command("cat a.py; echo ---; cat b.py"));
+        assert!(is_read_command("sed -i 's/a/b/' x.py && cat x.py"));
+        assert!(is_read_command("python x.py 2>&1 | tail -50"));
+        assert!(is_read_command("npm test |& tail -20"));
+        assert!(is_read_command("cargo test 2>&1 | grep FAILED"));
+        assert!(is_read_command(
+            "Get-Content f.txt | Select-Object -First 50"
+        ));
+        assert!(is_read_command("git diff | head -100"));
+        assert!(is_read_command("LC_ALL=C grep -rn foo src"));
+    }
+
+    #[test]
+    fn sed_in_place_is_not_a_file_read() {
+        let edit_then_test = call(
+            "Bash",
+            json!({"command": "sed -i 's/a/b/' x.py && python -m unittest -v"}),
+        );
+        assert!(!is_file_read(&edit_then_test));
+        assert!(!is_file_content_read(&edit_then_test));
+        assert!(is_command(&edit_then_test));
+        assert!(is_file_content_read(&call(
+            "Bash",
+            json!({"command": "cd repo && sed -n 1,80p a.rs"})
+        )));
     }
 
     #[test]
