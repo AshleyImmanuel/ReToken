@@ -90,6 +90,7 @@ pub async fn admin_stats(
         axum::http::StatusCode::OK,
         Json(json!({
             "status": "ok",
+            "version": env!("CARGO_PKG_VERSION"),
             "uptime_secs": uptime_secs,
             "port": state.config.port,
             "cache_enabled": state.config.cache_enabled,
@@ -116,4 +117,34 @@ pub async fn admin_stats(
             "total_block_reuse_bytes_saved": tel.total_block_reuse_bytes_saved,
         })),
     )
+}
+
+/// Header `retoken update` sends with a restart request.
+pub const RESTART_HEADER: &str = "x-retoken-restart";
+
+/// Administrative handler: restarts the proxy from its installed binary (used by
+/// `retoken update` after installing a new version). The new proxy takes over the port as
+/// soon as this one stops accepting connections; requests already in flight finish here.
+///
+/// Requires the [`RESTART_HEADER`] header: a web page can POST to localhost, but it cannot add
+/// a custom header without a CORS preflight, which this server never approves.
+pub async fn admin_restart(
+    headers: axum::http::HeaderMap,
+) -> (axum::http::StatusCode, Json<Value>) {
+    if !headers.contains_key(RESTART_HEADER) {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            Json(json!({"status": "error", "error": format!("missing {RESTART_HEADER} header")})),
+        );
+    }
+    match crate::update::restart_proxy() {
+        Ok(()) => (
+            axum::http::StatusCode::ACCEPTED,
+            Json(json!({"status": "restarting", "version": env!("CARGO_PKG_VERSION")})),
+        ),
+        Err(e) => (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"status": "error", "error": format!("{e:#}")})),
+        ),
+    }
 }

@@ -8,6 +8,7 @@ pub mod exec;
 pub mod init;
 pub mod mcp;
 pub mod stats;
+pub mod update;
 pub mod wrap;
 
 #[derive(Parser, Debug, PartialEq)]
@@ -63,6 +64,22 @@ pub enum Commands {
     },
     /// Serve the `retoken_retrieve` tool over MCP (stdio) so agents can recover elided output
     Mcp,
+    /// Install the latest release over this binary and restart the running proxy onto it.
+    /// The proxy also does this by itself once a day (RETOKEN_AUTO_UPDATE=install|notify|off)
+    Update {
+        /// Only report whether a newer release exists
+        #[arg(long)]
+        check: bool,
+        /// Install this retoken binary instead of downloading a release (e.g. a local build)
+        #[arg(long, value_name = "PATH")]
+        from: Option<std::path::PathBuf>,
+        /// Install without restarting the running proxy
+        #[arg(long)]
+        no_restart: bool,
+        /// Reinstall even if already on the latest release
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -119,6 +136,20 @@ async fn main() -> anyhow::Result<()> {
         }
         Commands::Mcp => {
             mcp::run_mcp()?;
+        }
+        Commands::Update {
+            check,
+            from,
+            no_restart,
+            force,
+        } => {
+            update::run_update(update::UpdateOptions {
+                check,
+                from,
+                no_restart,
+                force,
+            })
+            .await?;
         }
     }
 

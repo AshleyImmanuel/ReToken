@@ -46,6 +46,37 @@ pub struct AppConfig {
     pub openai_base_url: String,
     /// Gemini API upstream for requests in the Gemini `generateContent` format.
     pub gemini_base_url: String,
+    /// What the running proxy does when a newer GitHub release exists (default: install).
+    pub auto_update: AutoUpdate,
+}
+
+/// Background update policy of `retoken run` (`RETOKEN_AUTO_UPDATE`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoUpdate {
+    /// Never check for updates.
+    Off,
+    /// Check daily and log when a newer release exists; `retoken update` installs it.
+    Notify,
+    /// Check daily; download, verify and install a newer release, then restart the proxy
+    /// once in-flight requests have finished.
+    #[default]
+    Install,
+}
+
+impl std::str::FromStr for AutoUpdate {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" | "false" | "0" | "no" => Ok(Self::Off),
+            "notify" | "check" => Ok(Self::Notify),
+            "install" | "on" | "true" | "1" | "yes" => Ok(Self::Install),
+            other => Err(format!(
+                "unknown auto-update mode '{other}' (use off, notify or install)"
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -100,6 +131,7 @@ impl Default for AppConfig {
             anthropic_base_url: "https://api.anthropic.com".to_string(),
             openai_base_url: "https://api.openai.com".to_string(),
             gemini_base_url: "https://generativelanguage.googleapis.com".to_string(),
+            auto_update: AutoUpdate::Install,
         }
     }
 }
@@ -198,12 +230,27 @@ impl AppConfig {
         if let Ok(v) = std::env::var("RETOKEN_GEMINI_BASE_URL") {
             self.gemini_base_url = v;
         }
+        if let Some(v) = parse_env_var("RETOKEN_AUTO_UPDATE") {
+            self.auto_update = v;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_update_modes_parse() {
+        assert_eq!(AppConfig::default().auto_update, AutoUpdate::Install);
+        assert_eq!("off".parse::<AutoUpdate>(), Ok(AutoUpdate::Off));
+        assert_eq!("Notify".parse::<AutoUpdate>(), Ok(AutoUpdate::Notify));
+        assert_eq!(" install ".parse::<AutoUpdate>(), Ok(AutoUpdate::Install));
+        assert_eq!("false".parse::<AutoUpdate>(), Ok(AutoUpdate::Off));
+        assert!("sometimes".parse::<AutoUpdate>().is_err());
+        let from_file: AppConfig = serde_json::from_str(r#"{"auto_update": "notify"}"#).unwrap();
+        assert_eq!(from_file.auto_update, AutoUpdate::Notify);
+    }
 
     #[test]
     fn test_app_config_defaults() {

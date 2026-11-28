@@ -18,6 +18,7 @@ pub mod interceptor;
 pub mod optimizer;
 pub mod provider;
 pub mod stream_usage;
+pub mod update;
 
 use handler::{handler as gateway_handler, GatewayState};
 
@@ -72,6 +73,10 @@ pub fn app(config: AppConfig, ccr_store: Arc<CcrStore>) -> anyhow::Result<Router
             "/_retoken/stats",
             axum::routing::get(handler::admin::admin_stats),
         )
+        .route(
+            "/_retoken/restart",
+            axum::routing::post(handler::admin::admin_restart),
+        )
         .route("/*path", any(gateway_handler))
         .route("/", any(gateway_handler))
         .layer(axum::middleware::from_fn(host_guard::require_loopback_host))
@@ -100,7 +105,9 @@ fn spawn_ccr_gc(store: Arc<CcrStore>) {
 }
 
 pub async fn start(config: AppConfig) -> anyhow::Result<()> {
+    update::remember_install_path();
     let addr = format!("127.0.0.1:{}", config.port);
+    let auto_update = config.auto_update;
     let ccr_store = match CcrStore::open(None) {
         Ok(store) => {
             let store = Arc::new(store);
@@ -117,9 +124,46 @@ pub async fn start(config: AppConfig) -> anyhow::Result<()> {
     };
     let app = app(config, ccr_store)?;
 
-    let listener = TcpListener::bind(&addr).await?;
-    info!("ReToken Gateway listening on {}", addr);
+    let listener = bind_with_retry(&addr).await?;
+    info!(
+        "ReToken Gateway {} listening on {}",
+        env!("CARGO_PKG_VERSION"),
+        addr
+    );
+    update::spawn_auto_update(auto_update);
 
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            update::shutdown_requested().await;
+            info!("Restarting: handing the port to the new proxy, finishing in-flight requests");
+            // A stalled stream must not keep the old version alive forever.
+            tokio::spawn(async {
+                tokio::time::sleep(update::DRAIN_LIMIT).await;
+                std::process::exit(0);
+            });
+        })
+        .await?;
     Ok(())
+}
+
+/// Binds the proxy port. A proxy started by a restart ([`update::BIND_RETRY_ENV`]) keeps
+/// retrying while the old proxy is still letting go of the port.
+async fn bind_with_retry(addr: &str) -> anyhow::Result<TcpListener> {
+    let retry_secs = std::env::var(update::BIND_RETRY_ENV)
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    let deadline = std::time::Instant::now() + Duration::from_secs(retry_secs);
+    loop {
+        match TcpListener::bind(addr).await {
+            Ok(listener) => return Ok(listener),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AddrInUse
+                    && std::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
 }

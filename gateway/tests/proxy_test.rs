@@ -2362,3 +2362,30 @@ async fn test_claude_code_shaped_request_survives_the_full_pipeline() {
     );
     assert_eq!(sent["system"][0]["cache_control"], global);
 }
+
+#[tokio::test]
+async fn restart_endpoint_requires_its_header_and_stats_report_version() {
+    let (upstream_url, _) = start_mock_upstream().await;
+    let app = create_test_gateway(&upstream_url);
+
+    // A plain cross-site POST (no custom header) must not restart the proxy.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/_retoken/restart")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), 403);
+
+    let req = Request::builder()
+        .method("GET")
+        .uri("/_retoken/stats")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let stats: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(stats["version"], env!("CARGO_PKG_VERSION"));
+}
