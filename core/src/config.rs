@@ -15,6 +15,10 @@ pub struct AppConfig {
     pub max_cache_bytes: usize,
     /// Whether terse mode persona injection is enabled (default: false to preserve model output quality).
     pub terse_mode: bool,
+    /// Terse mode for Claude Code subagent requests only (default: false). Subagent replies are
+    /// read by the main agent, so shortening them saves output tokens and the main agent's
+    /// context without changing what the user reads.
+    pub subagent_terse_mode: bool,
     /// Whether tool-output compression is enabled (default: true). Lossless (exact-duplicate
     /// removal) unless the client exposes a `*retoken_retrieve` tool, which also enables elision
     /// of large command/JSON output.
@@ -116,6 +120,7 @@ impl Default for AppConfig {
             max_cache_entries: 1024,
             max_cache_bytes: 256 * 1024 * 1024,
             terse_mode: false,
+            subagent_terse_mode: false,
             compression_enabled: true,
             ccr_enabled: false,
             block_reuse_enabled: false,
@@ -180,6 +185,9 @@ impl AppConfig {
         }
         if let Some(v) = parse_env_var("RETOKEN_TERSE_MODE") {
             self.terse_mode = v;
+        }
+        if let Some(v) = parse_env_var("RETOKEN_SUBAGENT_TERSE_MODE") {
+            self.subagent_terse_mode = v;
         }
         if let Some(v) = parse_env_var("RETOKEN_COMPRESSION_ENABLED") {
             self.compression_enabled = v;

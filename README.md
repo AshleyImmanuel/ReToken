@@ -194,6 +194,7 @@ ReToken reads `retoken.json`, `.retoken.json` or `.retoken/config.json` from the
 | `compression_enabled` | `RETOKEN_COMPRESSION_ENABLED` | `true` | Tool-output compression (lossless unless the retrieval tool is present) |
 | `prompt_caching_enabled` | `RETOKEN_PROMPT_CACHING_ENABLED` | `true` | Anthropic cache breakpoints and OpenAI prefix canonicalization |
 | `terse_mode` | `RETOKEN_TERSE_MODE` | `false` | Ask the model for terse prose replies |
+| `subagent_terse_mode` | `RETOKEN_SUBAGENT_TERSE_MODE` | `false` | Terse replies for Claude Code subagents only (their replies are read by the main agent, not by you) |
 | `ccr_enabled` | `RETOKEN_CCR_ENABLED` | `false` | Proxy-side replay of `retoken_retrieve` calls (experimental) |
 | `cache_enabled` | `RETOKEN_CACHE_ENABLED` | `true` | Exact-match response cache for deterministic requests |
 | `cache_ttl_secs` | `RETOKEN_CACHE_TTL_SECS` | `300` | Response cache entry lifetime |

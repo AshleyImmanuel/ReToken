@@ -137,6 +137,7 @@ pub async fn handler(
         }
         _ => bytes.to_vec(),
     };
+    crate::trace::record(path_and_query, &bytes, &final_bytes);
 
     // Exact response cache (never for streaming, opted-out, or non-deterministic requests)
     let cacheable = state.config.cache_enabled
@@ -262,7 +263,10 @@ fn is_bypass(headers: &HeaderMap) -> bool {
 
 /// With every optimization disabled, client bytes are forwarded bit-for-bit.
 fn optimizations_active(config: &AppConfig) -> bool {
-    config.compression_enabled || config.terse_mode || config.prompt_caching_enabled
+    config.compression_enabled
+        || config.terse_mode
+        || config.subagent_terse_mode
+        || config.prompt_caching_enabled
 }
 
 /// Records a failed request in telemetry and returns its status.

@@ -108,6 +108,8 @@ Defaults suit most users. Settings come from `retoken.json`, `.retoken.json` or 
 | `port` / `RETOKEN_PORT` | `8888` | Listen port (always loopback). Update base URLs if changed. |
 | `auto_update` / `RETOKEN_AUTO_UPDATE` | `install` | Daily check for a new GitHub release: `install` downloads it, verifies its SHA-256 and restarts the proxy on it; `notify` only logs; `off` disables the check. Ask the user if they want automatic installs. |
 | env only: `RETOKEN_DATA_DIR` | `%LOCALAPPDATA%\ReToken` (Windows), `~/.retoken` (macOS/Linux) | Where elided originals are stored (`ccr/`). |
+| `subagent_terse_mode` / `RETOKEN_SUBAGENT_TERSE_MODE` | `false` | Terse mode only for Claude Code subagent requests (recognised by `cc_is_subagent=true` in the system prompt). Saved 3-5% of output tokens in a small two-subagent test, within run-to-run noise; most subagent output is thinking. |
+| env only: `RETOKEN_TRACE_DIR` | unset | Saves every request body as received (`<n>-in.json`) and as forwarded (`<n>-out.json`) for debugging. Traces contain prompts and tool output; leave unset normally. |
 | env only: `RETOKEN_CCR_SIZE_THRESHOLD` | `2048` | Minimum bytes before command output can be elided. |
 
 Example `retoken.json`:

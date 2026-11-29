@@ -18,6 +18,7 @@ pub mod interceptor;
 pub mod optimizer;
 pub mod provider;
 pub mod stream_usage;
+pub mod trace;
 pub mod update;
 
 use handler::{handler as gateway_handler, GatewayState};

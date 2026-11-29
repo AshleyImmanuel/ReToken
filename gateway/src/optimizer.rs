@@ -28,11 +28,9 @@ pub fn optimize_payload(
 ) -> Vec<u8> {
     let is_anthropic = format == WireFormat::Anthropic;
 
-    let persona = if config.terse_mode {
-        &config.persona_prompt
-    } else {
-        ""
-    };
+    let terse = config.terse_mode
+        || (config.subagent_terse_mode && is_anthropic && is_claude_code_subagent(json_body));
+    let persona = if terse { &config.persona_prompt } else { "" };
 
     // Phase 1: Provider-aware heuristic compression pipeline (only run if compression_enabled)
     let mut pipeline_stats = None;
@@ -50,7 +48,7 @@ pub fn optimize_payload(
                 tool.as_deref(),
             );
             pipeline_stats = Some(stats);
-        } else if config.terse_mode {
+        } else if terse {
             compressors::gemini::inject_persona(json_body, persona);
         }
     } else if config.compression_enabled {
@@ -77,7 +75,7 @@ pub fn optimize_payload(
             );
         }
         pipeline_stats = Some(stats);
-    } else if config.terse_mode {
+    } else if terse {
         compressors::inject::inject_output_persona_for_provider(json_body, persona, is_anthropic);
     }
 
@@ -128,4 +126,41 @@ pub fn optimize_payload(
     }
 
     optimized
+}
+
+/// True for a request from a Claude Code subagent (Agent/Task tool, workflows). Claude Code
+/// marks them with `cc_is_subagent=true` in the billing line at the top of the system prompt.
+/// A subagent's reply is read by the main agent, not by a person, which makes terse replies
+/// a safe saving there (see `subagent_terse_mode`).
+pub fn is_claude_code_subagent(body: &Value) -> bool {
+    match body.get("system") {
+        Some(Value::Array(blocks)) => blocks.iter().take(3).any(|b| {
+            b.get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.contains("cc_is_subagent=true"))
+        }),
+        Some(Value::String(text)) => text.contains("cc_is_subagent=true"),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod subagent_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn subagent_requests_are_recognised() {
+        let sub = json!({"system": [
+            {"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.332.bae; cc_entrypoint=cli; cc_is_subagent=true; cc_prompt_id=1"},
+            {"type": "text", "text": "You are an agent for Claude Code."}
+        ]});
+        let main = json!({"system": [
+            {"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.332.bae; cc_entrypoint=cli; cc_prompt_id=1"},
+            {"type": "text", "text": "You are Claude Code."}
+        ]});
+        assert!(is_claude_code_subagent(&sub));
+        assert!(!is_claude_code_subagent(&main));
+        assert!(!is_claude_code_subagent(&json!({"messages": []})));
+    }
 }
