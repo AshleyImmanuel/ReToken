@@ -1,0 +1,25 @@
+name: Publish MCP Registry listing
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify the published desktop bundle
+        run: |
+          curl -fsSL "$(jq -r '.packages[0].identifier' server.json)" -o "$RUNNER_TEMP/retoken.mcpb"
+          echo "$(jq -r '.packages[0].fileSha256' server.json)  $RUNNER_TEMP/retoken.mcpb" | sha256sum -c -
+      - name: Publish using GitHub identity
+        run: |
+          archive="$RUNNER_TEMP/mcp-publisher.tgz"
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.21/mcp-publisher_linux_amd64.tar.gz -o "$archive"
+          echo "ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" mcp-publisher
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish

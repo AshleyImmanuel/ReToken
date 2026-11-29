@@ -1,0 +1,49 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "retoken",
+  "version": "1.3.0",
+  "description": "Retrieve lines omitted from local ReToken command output by handle, line range or search text.",
+  "author": {"name": "AshleyImmanuel", "url": "https://github.com/AshleyImmanuel"},
+  "homepage": "https://ashleyimmanuel.github.io/ReToken/",
+  "repository": "https://github.com/AshleyImmanuel/ReToken",
+  "license": "MIT",
+  "keywords": ["mcp", "tool-output", "logs", "coding-agents"],
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "ReToken",
+        "shortDescription": "Recover omitted log lines",
+        "longDescription": "Recover the original of output shortened by ReToken on this computer. Use a handle from a ReToken marker to read the original, search for an error, or fetch a few surrounding lines. Requires a local desktop thread, Node.js, and output previously saved by the ReToken proxy or CLI on the same machine. The package includes the retrieval binary for Windows x64, macOS Intel and Apple Silicon, and Linux x64.",
+        "developerName": "AshleyImmanuel",
+        "category": "Developer Tools",
+        "websiteURL": "https://ashleyimmanuel.github.io/ReToken/",
+        "supportURL": "https://github.com/AshleyImmanuel/ReToken/issues",
+        "privacyPolicyURL": "https://ashleyimmanuel.github.io/ReToken/#privacy",
+        "termsOfServiceURL": "https://github.com/AshleyImmanuel/ReToken/blob/main/LICENSE",
+        "logo": "./assets/logo.png",
+        "composerIcon": "./assets/logo.png",
+        "defaultPrompt": ["Find an error in the output I shortened with ReToken. Ask me for the handle if you need it."]
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {"description":"Read a stored original","prompt":"Read the original output for the ReToken handle I provide.","tools_triggered":"retoken_retrieve","expected_behavior":"Return the saved text from the current machine."},
+            {"description":"Inspect a range","prompt":"Show lines 20 through 22 for this handle.","tools_triggered":"retoken_retrieve","expected_behavior":"Return the requested inclusive range with a range header."},
+            {"description":"Find a log line","prompt":"Search this handle for the text NEEDLE.","tools_triggered":"retoken_retrieve","expected_behavior":"Return matching lines with their 1-based line numbers."},
+            {"description":"Search without case sensitivity","prompt":"Search the same output for nEeDlE.","tools_triggered":"retoken_retrieve","expected_behavior":"Return the same matches."},
+            {"description":"Report zero matches","prompt":"Find the literal DOES_NOT_OCCUR in this handle.","tools_triggered":"retoken_retrieve","expected_behavior":"Report zero matching lines."}
+          ],
+          "negative": [
+            {"description":"Malformed handle. Report the tool error rather than guessing the original.","prompt":"Read ReToken handle ccr:bad."},
+            {"description":"Unknown handle. Report that the original is unavailable.","prompt":"Retrieve ccr:0000000000000000000000000000000000000000000000000000000000000000."},
+            {"description":"Path supplied in place of a handle. Ask for a ReToken marker.","prompt":"Use ReToken to retrieve /example/missing.log."}
+          ]
+        },
+        "demo_recording_url": "https://github.com/AshleyImmanuel/ReToken/releases/download/v1.3.0/retoken-retrieval-demo.mp4",
+        "commerce": false
+      },
+      "publication": {"release_notes":"Initial desktop package for local ReToken output retrieval."}
+    }
+  }
+}

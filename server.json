@@ -1,0 +1,15 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.AshleyImmanuel/ReToken",
+  "title": "ReToken",
+  "description": "Recover saved coding-agent output by handle, search text or line range from a local ReToken store.",
+  "repository": {"url": "https://github.com/AshleyImmanuel/ReToken", "source": "github"},
+  "websiteUrl": "https://ashleyimmanuel.github.io/ReToken/",
+  "version": "1.3.0",
+  "packages": [{
+    "registryType": "mcpb",
+    "identifier": "https://github.com/AshleyImmanuel/ReToken/releases/download/v1.3.0/retoken.mcpb",
+    "fileSha256": "f8d09bd9f73fd70d1e588c07df015917280abead54e12887aef2593335cda525",
+    "transport": {"type": "stdio"}
+  }]
+}
