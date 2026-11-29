@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use gateway::handler::admin::RESTART_HEADER;
-use gateway::update::{self, Version};
+use gateway::update::{self, Rollback, Version};
 use retoken_core::config::AppConfig;
 
 /// Options of `retoken update`.
@@ -19,7 +19,7 @@ pub struct UpdateOptions {
     pub from: Option<PathBuf>,
     /// Leave the running proxy alone.
     pub no_restart: bool,
-    /// Reinstall even when already on the latest release.
+    /// Reinstall even when already on the latest release, or update a development build.
     pub force: bool,
 }
 
@@ -27,8 +27,16 @@ pub async fn run_update(opts: UpdateOptions) -> Result<()> {
     let installed = std::env::current_exe().context("cannot tell where retoken is installed")?;
     let current = Version::current();
 
+    if opts.from.is_none() && update::is_dev_build(&installed) && !opts.force && !opts.check {
+        bail!(
+            "{} is a development build; rebuild it with cargo, or pass --force to replace it with a release",
+            installed.display()
+        );
+    }
+
     let (new_version, backup) = if let Some(from) = &opts.from {
-        let version = update::binary_version(from)?;
+        let from = resolve_binary(from)?;
+        let version = update::binary_version(&from)?;
         if opts.check {
             println!(
                 "{} is retoken {version} (installed: {current}).",
@@ -36,7 +44,14 @@ pub async fn run_update(opts: UpdateOptions) -> Result<()> {
             );
             return Ok(());
         }
-        let backup = update::install_binary(from, &installed)?;
+        let backup = update::install_binary(&from, &installed)?;
+        // A local build: automatic installs pause until `retoken update` installs a release.
+        let mut state = update::load_state();
+        state.pinned = true;
+        update::save_state(&state);
+        println!(
+            "Automatic updates are paused for this local build; `retoken update` resumes them."
+        );
         (version, backup)
     } else {
         let client = update::http_client()?;
@@ -57,6 +72,10 @@ pub async fn run_update(opts: UpdateOptions) -> Result<()> {
         }
         println!("Downloading retoken {} ...", release.version);
         let backup = update::apply_release(&client, &release, &installed).await?;
+        let mut state = update::load_state();
+        state.pinned = false;
+        state.skip_version = None;
+        update::save_state(&state);
         (release.version, backup)
     };
 
@@ -69,7 +88,38 @@ pub async fn run_update(opts: UpdateOptions) -> Result<()> {
         println!("Not restarting the proxy (--no-restart); it switches on its next start.");
         return Ok(());
     }
-    restart_running_proxy(&installed, new_version).await
+    let rollback = Rollback {
+        installed: installed.clone(),
+        backup,
+        failed_version: None,
+    };
+    if let Err(e) = restart_running_proxy(&installed, new_version).await {
+        // The proxy keeps (or went back to) the old version: put the old binary back too, so
+        // the next start does not pick up a build that just failed.
+        match rollback.restore() {
+            Ok(()) => bail!(
+                "{e:#}\nRestored the previous binary at {}.",
+                installed.display()
+            ),
+            Err(re) => bail!(
+                "{e:#}\nCould not restore the previous binary ({re:#}); it is at {}.",
+                rollback.backup.display()
+            ),
+        }
+    }
+    Ok(())
+}
+
+/// The absolute path of `--from`, adding `.exe` on Windows when it was left off.
+fn resolve_binary(from: &Path) -> Result<PathBuf> {
+    let mut path = std::env::current_dir()?.join(from);
+    if cfg!(windows) && !path.is_file() && path.extension().is_none() {
+        path.set_extension("exe");
+    }
+    if !path.is_file() {
+        bail!("{} does not exist", from.display());
+    }
+    Ok(path)
 }
 
 /// Moves the proxy on the configured port onto the new binary. Proxies with the restart
@@ -95,22 +145,28 @@ async fn restart_running_proxy(installed: &Path, new_version: Version) -> Result
         .and_then(Version::parse);
 
     if running_version.is_some() {
-        let resp = client
+        // The proxy answers once the new one is ready (it waits up to 30 s for that).
+        let resp = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .build()?
             .post(format!("{base}/_retoken/restart"))
             .header(RESTART_HEADER, "1")
             .send()
             .await
             .context("restart request failed")?;
         if !resp.status().is_success() {
-            bail!(
-                "the proxy refused to restart ({}): {}",
-                resp.status(),
-                resp.text().await.unwrap_or_default()
-            );
+            let body = resp.text().await.unwrap_or_default();
+            let reason = serde_json::from_str::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| v["error"].as_str().map(str::to_string))
+                .unwrap_or(body);
+            bail!("the new version did not start: {reason}");
         }
     } else {
         // Proxies from before `retoken update` existed have no restart endpoint.
-        restart_by_port(port, installed)?;
+        restart_by_port(port, installed).with_context(|| {
+            format!("the binary is installed, but restart the proxy on port {port} yourself")
+        })?;
     }
 
     wait_for_version(&client, &base, new_version).await?;
@@ -118,42 +174,47 @@ async fn restart_running_proxy(installed: &Path, new_version: Version) -> Result
     Ok(())
 }
 
-/// Polls the proxy until it reports `version`.
+/// Polls the proxy until it reports `version`. Builds from before the version field (1.2.1
+/// and older) report none, so for those any healthy answer counts.
 async fn wait_for_version(client: &reqwest::Client, base: &str, version: Version) -> Result<()> {
+    let reports_version = version > Version::parse("1.2.1").expect("valid version");
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         if let Ok(resp) = client.get(format!("{base}/_retoken/stats")).send().await {
             if let Ok(stats) = resp.json::<serde_json::Value>().await {
-                if stats["version"].as_str().and_then(Version::parse) == Some(version) {
+                let reported = stats["version"].as_str().and_then(Version::parse);
+                if reported == Some(version) || (!reports_version && stats["status"] == "ok") {
                     return Ok(());
                 }
             }
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    bail!("the proxy did not come back on retoken {version} within 60s; check `retoken doctor`")
+    bail!("the proxy did not come back on retoken {version} within 60s")
 }
 
-/// Stops the ReToken process listening on `port` and starts the installed binary in its place.
-/// Refuses if the port belongs to anything other than ReToken.
+/// Stops the ReToken process listening on `port` and starts the installed binary in its place,
+/// from this command's working directory (where the port was read from). Refuses if the port
+/// belongs to anything other than ReToken.
 fn restart_by_port(port: u16, installed: &Path) -> Result<()> {
     let pid = listener_pid(port)?
         .ok_or_else(|| anyhow!("cannot find the process listening on port {port}"))?;
     let name = process_name(pid)?;
-    if !name.to_ascii_lowercase().contains("retoken") {
-        bail!("port {port} is held by {name} (pid {pid}), not ReToken; restart it yourself");
+    let base = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&name)
+        .to_ascii_lowercase();
+    if !base.starts_with("retoken") {
+        bail!("port {port} is held by {name} (pid {pid}), not ReToken");
     }
     kill(pid)?;
-    // Same place the logon launcher starts it from: the home directory, so a project's
-    // retoken.json in the current directory is not picked up by accident.
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from);
     update::spawn_detached(
         installed,
         &["run"],
         &[(update::BIND_RETRY_ENV, "30")],
-        home.as_deref(),
+        None,
+        false,
     )?;
     Ok(())
 }
@@ -167,7 +228,8 @@ fn listener_pid(port: u16) -> Result<Option<u32>> {
         let out = run_text(
             "lsof",
             &["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"],
-        )?;
+        )
+        .context("lsof is needed to find the old proxy")?;
         Ok(out.lines().find_map(|l| l.trim().parse().ok()))
     }
 }
@@ -250,5 +312,12 @@ TCP    127.0.0.1:18888        0.0.0.0:0              ABHÖREN         4242\r\n";
         assert_eq!(parse_netstat_listener(out, 8888), Some(19340));
         assert_eq!(parse_netstat_listener(out, 18888), Some(4242));
         assert_eq!(parse_netstat_listener(out, 8920), None);
+    }
+
+    #[test]
+    fn from_paths_resolve_to_absolute_files() {
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(resolve_binary(&exe).unwrap(), exe);
+        assert!(resolve_binary(Path::new("definitely-not-here-retoken")).is_err());
     }
 }

@@ -28,7 +28,7 @@ If not installed:
   ```
 - Binary location: `target/release/retoken` (or `target/release/retoken.exe` on Windows). Ask the user before copying it onto the PATH (for example `~/.cargo/bin`).
 
-If it is already installed, do not reinstall it. To move an existing install to the latest release, run `retoken update` (it also restarts the running proxy); `retoken update --from target/release/retoken` installs a local build instead. The proxy updates itself daily unless `auto_update` is `off` or `notify` (see Step 4); tell the user about this default.
+If it is already installed, do not reinstall it. To move an existing install to the latest release, run `retoken update` (it also restarts the running proxy); `retoken update --from target/release/retoken` (`target\release\retoken.exe` on Windows) installs a local build instead and pauses automatic installs. Official release binaries update themselves daily unless `auto_update` is `off` or `notify` (see Step 4); tell the user about this default. Source builds only report new releases.
 
 ### Step 2: Route the Agent Through the Proxy
 

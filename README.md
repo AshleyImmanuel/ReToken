@@ -201,7 +201,7 @@ ReToken reads `retoken.json`, `.retoken.json` or `.retoken/config.json` from the
 | `upstream_timeout_secs` | `RETOKEN_UPSTREAM_TIMEOUT_SECS` | `60` | Connect and idle-read timeout to the provider |
 | `allowed_upstream_hosts` | `RETOKEN_ALLOWED_UPSTREAM_HOSTS` | any public host | Allowlist for custom upstreams |
 | `gemini_base_url` | `RETOKEN_GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com` | Upstream for Gemini API requests |
-| `auto_update` | `RETOKEN_AUTO_UPDATE` | `install` | Daily update check: `install` (download, verify, restart), `notify` (log only) or `off` |
+| `auto_update` | `RETOKEN_AUTO_UPDATE` | `install` | Daily update check: `install` (download, verify, restart; release binaries only), `notify` (log only) or `off` |
 
 Set `compression_enabled` and `prompt_caching_enabled` to `false` for a byte-for-byte pass-through. The full list, including memory limits, is in [`AI_INSTALL.md`](AI_INSTALL.md#step-4-choose-settings-optional).
 
@@ -222,18 +222,19 @@ Set `compression_enabled` and `prompt_caching_enabled` to `false` for a byte-for
 
 ## Updates
 
-`retoken update` installs the newest release over the installed binary and moves the running proxy onto it. `retoken update --check` only reports, `--from <path>` installs a binary you built yourself, `--no-restart` leaves the running proxy alone, and `--force` reinstalls the current release.
+`retoken update` installs the newest release over the installed binary and moves the running proxy onto it. `retoken update --check` only reports, `--from <path>` installs a binary you built yourself, `--no-restart` leaves the running proxy alone, and `--force` reinstalls the current release (or replaces a development build).
 
-The proxy does the same by itself: about two minutes after it starts and then once a day, it asks GitHub for the latest release. With the default `auto_update: install` it installs a newer release and restarts; with `notify` it only logs that one is available; `off` stops the check.
+The proxy checks by itself too: about two minutes after it starts, then once a day by the wall clock (a laptop that slept through the day checks soon after waking), retrying after an hour when GitHub cannot be reached. With the default `auto_update: install`, official release binaries install a newer release and restart; `notify` only logs that one is available; `off` stops the check. Binaries built from source (`cargo install`, forks, local patches) never replace themselves with an upstream release: for them `install` behaves like `notify`.
 
 What an update does:
 
-1. Downloads this platform's archive and `checksums.txt` from the repository's GitHub release over HTTPS, and refuses the archive if its SHA-256 does not match.
-2. Runs the new binary's `--version` and refuses it unless it reports the release's version, so a broken or mislabelled build is never installed.
+1. Downloads this platform's archive and `checksums.txt` from the repository's GitHub release over HTTPS, and refuses the archive if its SHA-256 does not match. Pre-releases and drafts are never installed.
+2. Runs the new binary's `--version` and refuses it unless it reports the release's version.
 3. Renames the current binary to `retoken.old` (`retoken.old.exe` on Windows) next to it and puts the new one in its place. Programs already running from the old file, such as `retoken mcp`, keep running.
-4. Starts the new proxy, which takes over the port as soon as the old one stops accepting connections. The old proxy finishes the requests it is serving (for up to 10 minutes), then exits. Agents see at most a moment of refused connections.
+4. Starts the new proxy from the same folder and with the same settings. Only once it has loaded its configuration does the old proxy stop accepting connections; it finishes the requests it is serving (for up to 10 minutes), then exits. Agents see at most a moment of refused connections.
+5. If the new proxy exits or is not ready within 30 seconds, the old proxy keeps serving and the previous binary is put back. A release that failed this way is never installed automatically again.
 
-Builds inside a Cargo `target/` directory never update themselves, and automatic updates only ever move to a newer version. `RETOKEN_UPDATE_API` points the check at a mirror of the GitHub releases API. To go back, stop the proxy and rename `retoken.old` to `retoken`. If the binary sits in a directory you cannot write to without `sudo`, the update fails and logs why; install there by hand or set `auto_update` to `notify`.
+Automatic updates only ever move to a newer version, and builds inside a Cargo `target/` directory never update themselves. After `retoken update --from`, automatic installs pause until `retoken update` installs a release again. To go back by hand, stop the proxy, rename `retoken.old` to `retoken`, and set `auto_update` to `off` or `notify` so the next check does not reinstall the newer release. `RETOKEN_UPDATE_API` points the check at a mirror of the GitHub releases API. If the binary sits in a directory you cannot write to without `sudo`, the update fails and logs why; install there by hand or set `auto_update` to `notify`. Update state (paused, skipped version, next check) is kept in `<data dir>/update-state.json`.
 
 ## Security and privacy
 

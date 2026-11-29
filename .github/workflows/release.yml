@@ -7,8 +7,9 @@ on:
   # Manual runs build every target without publishing, to test the workflow.
   workflow_dispatch:
 
+# Build jobs only read the repository; only the publish job may write the release.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -49,8 +50,22 @@ jobs:
       - name: Add Rust target
         run: rustup target add ${{ matrix.target }}
 
+      # A tag that does not match the crate version would make every proxy download the
+      # release and reject it daily (the binary must report the tag's version).
+      - name: Check tag matches version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          want="${GITHUB_REF_NAME#v}"; want="${want%%-*}"
+          have=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
+          if [ "$want" != "$have" ]; then echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $have"; exit 1; fi
+
+      # RETOKEN_RELEASE_BUILD marks official binaries: only they install updates by
+      # themselves (source builds only report new releases).
       - name: Build Release Binary
-        run: cargo build --release -p cli --target ${{ matrix.target }}
+        env:
+          RETOKEN_RELEASE_BUILD: "1"
+        run: cargo build --release --locked -p cli --target ${{ matrix.target }}
 
       - name: Package (Unix)
         if: matrix.os != 'windows-latest'
@@ -83,6 +98,8 @@ jobs:
     name: Publish GitHub Release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
 
@@ -107,3 +124,5 @@ jobs:
         with:
           files: release_assets/*
           generate_release_notes: true
+          # Tags like v1.3.0-rc.1 are published as pre-releases, which auto-update ignores.
+          prerelease: ${{ contains(github.ref_name, '-') }}

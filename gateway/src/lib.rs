@@ -123,6 +123,8 @@ pub async fn start(config: AppConfig) -> anyhow::Result<()> {
         }
     };
     let app = app(config, ccr_store)?;
+    // A proxy started by a restart tells the old one it may let go of the port.
+    update::signal_ready();
 
     let listener = bind_with_retry(&addr).await?;
     info!(

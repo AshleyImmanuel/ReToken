@@ -81,6 +81,8 @@ class RetokenProxy:
         env = {
             "RETOKEN_PORT": str(self.port),
             "RETOKEN_DATA_DIR": str(self.data_dir),
+            # A benchmark proxy must never update (and restart) the binary under test.
+            "RETOKEN_AUTO_UPDATE": "off",
             "RETOKEN_TERSE_MODE": "true" if self.arm.terse else "false",
         }
         if self.upstream_override:

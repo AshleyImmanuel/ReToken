@@ -125,6 +125,8 @@ pub const RESTART_HEADER: &str = "x-retoken-restart";
 /// Administrative handler: restarts the proxy from its installed binary (used by
 /// `retoken update` after installing a new version). The new proxy takes over the port as
 /// soon as this one stops accepting connections; requests already in flight finish here.
+/// Answers only after the new proxy is ready; if it fails to start, this one keeps serving
+/// and the answer is an error (the caller restores the previous binary).
 ///
 /// Requires the [`RESTART_HEADER`] header: a web page can POST to localhost, but it cannot add
 /// a custom header without a CORS preflight, which this server never approves.
@@ -137,7 +139,7 @@ pub async fn admin_restart(
             Json(json!({"status": "error", "error": format!("missing {RESTART_HEADER} header")})),
         );
     }
-    match crate::update::restart_proxy() {
+    match crate::update::restart_proxy(None).await {
         Ok(()) => (
             axum::http::StatusCode::ACCEPTED,
             Json(json!({"status": "restarting", "version": env!("CARGO_PKG_VERSION")})),
