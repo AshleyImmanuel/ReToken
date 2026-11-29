@@ -102,7 +102,15 @@ requires_openai_auth = true
 
 Codex already caps each command's output (about 350 tokens per call, middle cut) before it reaches ReToken, and OpenAI caches its long fixed prefix automatically, so there is little left for a proxy to trim: ReToken currently forwards Codex's Responses requests unchanged. Tested with Codex CLI 0.169 on a ChatGPT plan.
 
-Where Codex's tokens go, measured through the proxy (GPT-6.2 Astra, ChatGPT plan): every request carries a fixed prefix of about 21.5k tokens (tool definitions about 9k, base instructions about 7k, the skill list about 6.6k with 193 skills installed). The ChatGPT backend caches it per session only: the first request of every session and sub-agent pays for all of it, later requests in the session read almost all of it from cache (21,504 of 21,629 tokens). Pointing every session at one `prompt_cache_key` did not change that, so ReToken leaves the key alone. What cuts Codex usage is a smaller prefix (uninstall skills and plugins you do not use; each skill adds to every request) and a lower `model_reasoning_effort` for routine work. `retoken stats` and the proxy log (`Stream usage:` lines) show input, cached and output tokens per request.
+Where Codex's tokens go, measured through the proxy (GPT-6.2 Astra, ChatGPT plan). Codex's own "tokens used" figure is exactly uncached input plus output, so cached tokens barely count. Every new session and sub-agent starts with a fixed prefix of about 21k tokens (tool definitions, base instructions, skill list) that the ChatGPT backend caches per session only, so in a short session that prefix is most of the metered total. Shortening old tool outputs in the history was tried and dropped: it cut total input by 21% but raised the metered number, because the rewrite costs a one-time cache miss and the outputs were already cached. A shared `prompt_cache_key` across sessions made no difference either.
+
+What does cut Codex's metered tokens:
+
+- `omit_skill_descriptions = true` under `[features]` in `~/.codex/config.toml`: skill names stay listed and descriptions are read from each `SKILL.md` on demand. Measured: 20.4k → 16.2k tokens at the start of every session and sub-agent, and Codex still found the right skill. The flag is marked "under development" in `codex features list`.
+- Fewer fresh starts: continuing a session is far cheaper than starting a new one or another sub-agent.
+- A lower `model_reasoning_effort` for routine work.
+
+Uninstalling skills barely helps: Codex fills a fixed budget for the skill list (about 27 KB), so the remaining skills just get longer descriptions. `retoken stats` and the proxy log (`Stream usage:` lines) show input, cached and output tokens per request.
 
 </details>
 
