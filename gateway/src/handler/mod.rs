@@ -283,6 +283,7 @@ fn optimizations_active(config: &AppConfig) -> bool {
     config.compression_enabled
         || config.terse_mode
         || config.subagent_terse_mode
+        || config.subagent_context_lift
         || config.prompt_caching_enabled
 }
 

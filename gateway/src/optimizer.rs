@@ -27,9 +27,16 @@ pub fn optimize_payload(
     is_stream: bool,
 ) -> Vec<u8> {
     let is_anthropic = format == WireFormat::Anthropic;
+    let is_subagent = is_anthropic && is_claude_code_subagent(json_body);
 
-    let terse = config.terse_mode
-        || (config.subagent_terse_mode && is_anthropic && is_claude_code_subagent(json_body));
+    // Phase 0: for Claude Code subagents, move the opening context into the system prompt so
+    // siblings share it in the cache. Decided once per conversation (see `lift_pin`), so every
+    // turn of a conversation is laid out the same way.
+    if is_subagent && crate::lift_pin::should_lift(json_body, config.subagent_context_lift) {
+        compressors::opening::lift_opening_context(json_body);
+    }
+
+    let terse = config.terse_mode || (config.subagent_terse_mode && is_subagent);
     let persona = if terse { &config.persona_prompt } else { "" };
 
     // Phase 1: Provider-aware heuristic compression pipeline (only run if compression_enabled)
@@ -83,6 +90,9 @@ pub fn optimize_payload(
     if config.prompt_caching_enabled {
         match format {
             WireFormat::Anthropic => {
+                if is_subagent && config.shared_preamble_breakpoint {
+                    packer::inject_shared_preamble_breakpoint(json_body);
+                }
                 packer::inject_cache_breakpoint(
                     json_body,
                     pipeline_stats.as_ref().is_some_and(|s| s.volatile_tail),

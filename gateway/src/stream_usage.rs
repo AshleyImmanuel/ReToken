@@ -83,6 +83,7 @@ impl SseUsageScanner {
         u.output_tokens = update.output_tokens.or(u.output_tokens);
         u.cached_tokens = update.cached_tokens.or(u.cached_tokens);
         u.reasoning_tokens = update.reasoning_tokens.or(u.reasoning_tokens);
+        u.cache_write_tokens = update.cache_write_tokens.or(u.cache_write_tokens);
     }
 }
 
@@ -161,6 +162,7 @@ mod tests {
                 output_tokens: Some(45),
                 cached_tokens: Some(30),
                 reasoning_tokens: Some(11),
+                cache_write_tokens: None,
             }
         );
     }
@@ -170,7 +172,7 @@ mod tests {
         let usage = scan(
             Provider::Anthropic,
             &[
-                b"event: message_start\r\ndata: {\"usage\":{\"input_tokens\":300,\"cache_read_input_tokens\":40}}\r\n\r\n",
+                b"event: message_start\r\ndata: {\"usage\":{\"input_tokens\":300,\"cache_read_input_tokens\":40,\"cache_creation_input_tokens\":12}}\r\n\r\n",
                 b"event: message_delta\ndata: {\"usage\":{\"output_tokens\":25,\"thinking_tokens\":8}}\n\n",
             ],
         );
@@ -181,6 +183,7 @@ mod tests {
                 output_tokens: Some(25),
                 cached_tokens: Some(40),
                 reasoning_tokens: Some(8),
+                cache_write_tokens: Some(12),
             }
         );
     }

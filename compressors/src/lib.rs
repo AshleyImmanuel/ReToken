@@ -5,6 +5,7 @@ pub mod gemini;
 pub mod inject;
 pub mod json;
 pub mod logs;
+pub mod opening;
 pub mod pipeline;
 pub mod stats;
 pub mod tool_output;

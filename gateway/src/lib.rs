@@ -15,6 +15,7 @@ pub mod bypass;
 pub mod handler;
 mod host_guard;
 pub mod interceptor;
+pub mod lift_pin;
 pub mod optimizer;
 pub mod provider;
 pub mod stream_usage;

@@ -12,6 +12,9 @@ pub struct FlightRecord {
     pub output_tokens: Option<usize>,
     pub cached_tokens: Option<usize>,
     pub reasoning_tokens: Option<usize>,
+    /// Tokens written to the prompt cache (billed above the input price).
+    #[serde(default)]
+    pub cache_write_tokens: Option<usize>,
     pub network_duration_ms: u64,
     pub cache_hits: usize,
     pub cache_misses: usize,
@@ -41,6 +44,7 @@ impl Default for FlightRecord {
             output_tokens: None,
             cached_tokens: None,
             reasoning_tokens: None,
+            cache_write_tokens: None,
             network_duration_ms: 0,
             cache_hits: 0,
             cache_misses: 0,
@@ -67,6 +71,8 @@ pub struct FlightTelemetry {
     pub total_output_tokens: u64,
     pub total_cached_tokens: u64,
     pub total_reasoning_tokens: u64,
+    #[serde(default)]
+    pub total_cache_write_tokens: u64,
     pub total_cache_hits: u64,
     pub total_cache_misses: u64,
     pub total_block_reuse_blocks: u64,
@@ -91,6 +97,9 @@ impl FlightTelemetry {
         }
         if let Some(tokens) = record.cached_tokens {
             self.total_cached_tokens += tokens as u64;
+        }
+        if let Some(tokens) = record.cache_write_tokens {
+            self.total_cache_write_tokens += tokens as u64;
         }
         if let Some(tokens) = record.reasoning_tokens {
             self.total_reasoning_tokens += tokens as u64;

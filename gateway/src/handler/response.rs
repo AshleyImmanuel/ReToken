@@ -27,6 +27,7 @@ impl Drop for StreamTelemetryGuard {
         rec.input_tokens = usage.input_tokens;
         rec.output_tokens = usage.output_tokens;
         rec.cached_tokens = usage.cached_tokens;
+        rec.cache_write_tokens = usage.cache_write_tokens;
         rec.reasoning_tokens = usage.reasoning_tokens;
         if self.failed {
             rec.errors = 1;
@@ -136,6 +137,7 @@ pub async fn process_response(
     record.input_tokens = usage.input_tokens;
     record.output_tokens = usage.output_tokens;
     record.cached_tokens = usage.cached_tokens;
+    record.cache_write_tokens = usage.cache_write_tokens;
     record.reasoning_tokens = usage.reasoning_tokens;
     record.final_success = Some(status.is_success());
 

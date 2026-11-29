@@ -538,6 +538,8 @@ pub struct TokenUsage {
     pub output_tokens: Option<usize>,
     pub cached_tokens: Option<usize>,
     pub reasoning_tokens: Option<usize>,
+    /// Tokens written to the prompt cache (Anthropic `cache_creation_input_tokens`).
+    pub cache_write_tokens: Option<usize>,
 }
 
 pub fn extract_token_usage(provider: &Provider, response_body: &[u8]) -> TokenUsage {
@@ -582,6 +584,10 @@ pub fn usage_from_object(provider: &Provider, usage_obj: &serde_json::Value) -> 
                 .map(|v| v as usize);
             usage.cached_tokens = usage_obj
                 .get("cache_read_input_tokens")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            usage.cache_write_tokens = usage_obj
+                .get("cache_creation_input_tokens")
                 .and_then(|v| v.as_u64())
                 .map(|v| v as usize);
             usage.reasoning_tokens = usage_obj

@@ -19,6 +19,14 @@ pub struct AppConfig {
     /// read by the main agent, so shortening them saves output tokens and the main agent's
     /// context without changing what the user reads.
     pub subagent_terse_mode: bool,
+    /// Add a cache breakpoint after the `<system-reminder>` blocks Claude Code sends to every
+    /// subagent, so siblings read them from the cache (default: true; only markers change).
+    pub shared_preamble_breakpoint: bool,
+    /// Move a Claude Code subagent's opening context (deferred tools, environment, skills)
+    /// from after its task text into the system prompt, so sibling subagents share it in the
+    /// prompt cache (default: true). Decided per conversation on its first turn, so changing it
+    /// only affects new conversations.
+    pub subagent_context_lift: bool,
     /// Whether tool-output compression is enabled (default: true). Lossless (exact-duplicate
     /// removal) unless the client exposes a `*retoken_retrieve` tool, which also enables elision
     /// of large command/JSON output.
@@ -123,6 +131,8 @@ impl Default for AppConfig {
             max_cache_bytes: 256 * 1024 * 1024,
             terse_mode: false,
             subagent_terse_mode: false,
+            shared_preamble_breakpoint: true,
+            subagent_context_lift: true,
             compression_enabled: true,
             ccr_enabled: false,
             block_reuse_enabled: false,
@@ -191,6 +201,12 @@ impl AppConfig {
         }
         if let Some(v) = parse_env_var("RETOKEN_SUBAGENT_TERSE_MODE") {
             self.subagent_terse_mode = v;
+        }
+        if let Some(v) = parse_env_var("RETOKEN_SHARED_PREAMBLE_BREAKPOINT") {
+            self.shared_preamble_breakpoint = v;
+        }
+        if let Some(v) = parse_env_var("RETOKEN_SUBAGENT_CONTEXT_LIFT") {
+            self.subagent_context_lift = v;
         }
         if let Some(v) = parse_env_var("RETOKEN_COMPRESSION_ENABLED") {
             self.compression_enabled = v;

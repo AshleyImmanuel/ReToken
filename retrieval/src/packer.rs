@@ -148,6 +148,103 @@ fn mark_last_block(content: &mut Value, marker: &Value) -> bool {
     }
 }
 
+/// Adds a breakpoint after the leading `<system-reminder>` blocks of the first user message
+/// (project instructions, attribution notes), which Claude Code sends identically to every
+/// subagent before its own task text. Sibling subagents then read those blocks from the cache
+/// instead of each writing them again. Only for a first turn with a breakpoint to spare; only
+/// `cache_control` changes. Returns true if a marker was added.
+pub fn inject_shared_preamble_breakpoint(request_body: &mut Value) -> bool {
+    let is_first_turn = request_body
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .is_some_and(|msgs| {
+            !msgs
+                .iter()
+                .any(|m| m.get("role").and_then(|r| r.as_str()) == Some("assistant"))
+        });
+    if !is_first_turn || count_cache_breakpoints(request_body) >= MAX_ANTHROPIC_CACHE_BREAKPOINTS {
+        return false;
+    }
+    let marker = message_marker(request_body);
+    let Some(blocks) = request_body
+        .get_mut("messages")
+        .and_then(|m| m.as_array_mut())
+        .and_then(|msgs| msgs.first_mut())
+        .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
+        .and_then(|m| m.get_mut("content"))
+        .and_then(|c| c.as_array_mut())
+    else {
+        return false;
+    };
+    let is_reminder = |b: &Value| {
+        b.get("type").and_then(|t| t.as_str()) == Some("text")
+            && b.get("text")
+                .and_then(|t| t.as_str())
+                .is_some_and(|t| t.trim_start().starts_with("<system-reminder>"))
+    };
+    let run = blocks.iter().take_while(|b| is_reminder(b)).count();
+    if run == 0
+        || run == blocks.len()
+        || blocks[..run]
+            .iter()
+            .any(|b| b.get("cache_control").is_some())
+    {
+        return false;
+    }
+    match blocks[run - 1].as_object_mut() {
+        Some(block) => {
+            block.insert("cache_control".to_string(), marker);
+            true
+        }
+        None => false,
+    }
+}
+
+/// A marker for a new breakpoint early in `messages`: it must not be shorter-lived than any
+/// marker after it, so it takes the longest TTL used on message blocks (else the system's).
+fn message_marker(request_body: &Value) -> Value {
+    let mut one_hour = false;
+    let mut saw_message_marker = false;
+    for msg in request_body
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .into_iter()
+        .flatten()
+    {
+        for block in msg
+            .get("content")
+            .and_then(|c| c.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(m) = block.get("cache_control") {
+                saw_message_marker = true;
+                one_hour |= m.get("ttl").and_then(|t| t.as_str()) == Some("1h");
+            }
+        }
+    }
+    if !saw_message_marker {
+        // Then the nearest marker before it is the last one in `system` (or `tools`); TTLs
+        // may only shrink along the prompt, so copy that one.
+        let last_ttl = ["system", "tools"].iter().find_map(|key| {
+            request_body
+                .get(*key)
+                .and_then(|v| v.as_array())
+                .and_then(|blocks| blocks.iter().rev().find_map(|b| b.get("cache_control")))
+                .map(|m| m.get("ttl").and_then(|t| t.as_str()).map(str::to_string))
+        });
+        return match last_ttl.flatten() {
+            Some(ttl) => json!({"type": "ephemeral", "ttl": ttl}),
+            None => json!({"type": "ephemeral"}),
+        };
+    }
+    if one_hour {
+        json!({"type": "ephemeral", "ttl": "1h"})
+    } else {
+        json!({"type": "ephemeral"})
+    }
+}
+
 /// Maximum number of `cache_control` breakpoints Anthropic accepts per request.
 const MAX_ANTHROPIC_CACHE_BREAKPOINTS: usize = 4;
 
