@@ -9,6 +9,7 @@
 A local Rust proxy that sits between your coding agent and the model provider. It trims noisy tool output, keeps prompt caches warm and lets the model recover anything it shortened.
 
 [![CI](https://github.com/AshleyImmanuel/ReToken/actions/workflows/ci.yml/badge.svg)](https://github.com/AshleyImmanuel/ReToken/actions/workflows/ci.yml)
+[![AshleyImmanuel/ReToken MCP server](https://glama.ai/mcp/servers/AshleyImmanuel/ReToken/badges/score.svg)](https://glama.ai/mcp/servers/AshleyImmanuel/ReToken)
 [![Release](https://img.shields.io/github/v/release/AshleyImmanuel/ReToken)](https://github.com/AshleyImmanuel/ReToken/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)
