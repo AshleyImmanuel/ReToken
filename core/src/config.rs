@@ -50,6 +50,8 @@ pub struct AppConfig {
     pub openai_base_url: String,
     /// Gemini API upstream for requests in the Gemini `generateContent` format.
     pub gemini_base_url: String,
+    /// Upstream for `/chatgpt/...` requests: Codex signed in with a ChatGPT plan.
+    pub chatgpt_base_url: String,
     /// What the running proxy does when a newer GitHub release exists (default: install).
     pub auto_update: AutoUpdate,
 }
@@ -136,6 +138,7 @@ impl Default for AppConfig {
             anthropic_base_url: "https://api.anthropic.com".to_string(),
             openai_base_url: "https://api.openai.com".to_string(),
             gemini_base_url: "https://generativelanguage.googleapis.com".to_string(),
+            chatgpt_base_url: "https://chatgpt.com/backend-api/codex".to_string(),
             auto_update: AutoUpdate::Install,
         }
     }
@@ -237,6 +240,9 @@ impl AppConfig {
         }
         if let Ok(v) = std::env::var("RETOKEN_GEMINI_BASE_URL") {
             self.gemini_base_url = v;
+        }
+        if let Ok(v) = std::env::var("RETOKEN_CHATGPT_BASE_URL") {
+            self.chatgpt_base_url = v;
         }
         if let Some(v) = parse_env_var("RETOKEN_AUTO_UPDATE") {
             self.auto_update = v;

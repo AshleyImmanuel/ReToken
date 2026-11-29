@@ -77,6 +77,11 @@ pub async fn run_wrap(inject: Vec<String>, command: Vec<String>) -> anyhow::Resu
     tracing::info!("Wrapping command: {:?}", command);
     let mut cmd = tokio::process::Command::new(&command[0]);
 
+    // Codex ignores OPENAI_BASE_URL when signed in with a ChatGPT plan, so it gets a provider
+    // override on its command line instead (global `-c` flags, valid before any subcommand).
+    if is_codex(&command[0]) {
+        cmd.args(codex_provider_args(config.port, codex_uses_chatgpt()));
+    }
     cmd.args(&command[1..]);
     for var in PROXY_BASE_URL_VARS {
         cmd.env(var, &proxy_url);
@@ -111,9 +116,56 @@ pub async fn run_wrap(inject: Vec<String>, command: Vec<String>) -> anyhow::Resu
     std::process::exit(status.code().unwrap_or(1));
 }
 
+/// True when the wrapped program is the Codex CLI.
+fn is_codex(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let name = name.to_ascii_lowercase();
+    name == "codex" || name == "codex.exe" || name == "codex.cmd"
+}
+
+/// True when Codex is signed in with a ChatGPT plan (`auth_mode` in `~/.codex/auth.json`),
+/// whose traffic goes to the ChatGPT backend rather than the OpenAI API.
+fn codex_uses_chatgpt() -> bool {
+    let home = std::env::var_os("CODEX_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|h| std::path::PathBuf::from(h).join(".codex"))
+        });
+    home.and_then(|h| std::fs::read_to_string(h.join("auth.json")).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|auth| auth["auth_mode"].as_str() == Some("chatgpt"))
+}
+
+/// `-c` overrides that route Codex through the proxy with its own stored credentials:
+/// `/chatgpt` for a ChatGPT plan, `/v1` for an API key.
+fn codex_provider_args(port: u16, chatgpt: bool) -> Vec<String> {
+    let path = if chatgpt { "chatgpt" } else { "v1" };
+    vec![
+        "-c".to_string(),
+        "model_provider=retoken".to_string(),
+        "-c".to_string(),
+        format!(
+            "model_providers.retoken={{name=\"ReToken\",base_url=\"http://127.0.0.1:{port}/{path}\",wire_api=\"responses\",requires_openai_auth=true}}"
+        ),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{redirect_gemini, PROXY_BASE_URL_VARS};
+    use super::{codex_provider_args, is_codex, redirect_gemini, PROXY_BASE_URL_VARS};
+
+    #[test]
+    fn codex_gets_a_provider_override() {
+        assert!(is_codex("codex"));
+        assert!(is_codex(r"C:\Tools\Codex\bin\codex.exe"));
+        assert!(!is_codex("claude"));
+        let args = codex_provider_args(8888, true);
+        assert_eq!(args[1], "model_provider=retoken");
+        assert!(args[3].contains("base_url=\"http://127.0.0.1:8888/chatgpt\""));
+        assert!(codex_provider_args(9000, false)[3].contains("http://127.0.0.1:9000/v1"));
+    }
 
     #[test]
     fn gemini_is_not_in_the_v1_variables() {

@@ -70,17 +70,34 @@ pub async fn handler(
     let (parts, body) = req.into_parts();
     let req_headers = request::header_pairs(&parts.headers);
 
-    // Route
-    let provider = detect_provider(
-        path_and_query,
-        &req_headers,
-        state.config.allow_private_upstreams,
-        &state.config.allowed_upstream_hosts,
-    )
-    .map_err(|err| {
-        warn!("Provider detection error: {}", err);
-        StatusCode::BAD_REQUEST
-    })?;
+    // Route. Codex signed in with a ChatGPT plan sends the Responses API to the ChatGPT backend:
+    // `base_url = "http://127.0.0.1:8888/chatgpt"` routes it there (an explicit upstream header
+    // still wins).
+    let explicit_upstream = req_headers
+        .iter()
+        .any(|(n, _)| n.eq_ignore_ascii_case("x-retoken-upstream-url"));
+    let (provider, path_and_query) = match chatgpt_route(path_and_query) {
+        Some(rest) if !explicit_upstream => (
+            Provider::Generic {
+                name: "chatgpt".to_string(),
+                base_url: state.config.chatgpt_base_url.clone(),
+            },
+            rest,
+        ),
+        _ => (
+            detect_provider(
+                path_and_query,
+                &req_headers,
+                state.config.allow_private_upstreams,
+                &state.config.allowed_upstream_hosts,
+            )
+            .map_err(|err| {
+                warn!("Provider detection error: {}", err);
+                StatusCode::BAD_REQUEST
+            })?,
+            path_and_query,
+        ),
+    };
     let format = WireFormat::detect(&provider, path_and_query);
     let upstream_base = provider.base_url(&state.config);
     let target_url = build_target_url(upstream_base, path_and_query, &provider).map_err(|err| {
@@ -114,7 +131,7 @@ pub async fn handler(
     // caching works without rewriting, so it is forwarded byte-for-byte unless exact block
     // reuse folded a duplicate (then only that mutation is serialized).
     let is_openai_responses =
-        provider == Provider::OpenAI && cache_policy::is_openai_responses_endpoint(path_and_query);
+        format == WireFormat::OpenAI && cache_policy::is_openai_responses_endpoint(path_and_query);
     let block_reuse_applied = state.config.block_reuse_enabled
         && json_body
             .as_mut()
@@ -278,4 +295,26 @@ fn record_failure(state: &GatewayState, record: &FlightRecord, status: StatusCod
         telemetry.lock().await.record(&rec);
     });
     status
+}
+
+/// The rest of the path for a `/chatgpt/...` request (Codex on a ChatGPT plan), if it is one.
+fn chatgpt_route(path_and_query: &str) -> Option<&str> {
+    let rest = path_and_query.strip_prefix("/chatgpt")?;
+    (rest.starts_with('/') || rest.starts_with('?')).then_some(rest)
+}
+
+#[cfg(test)]
+mod chatgpt_route_tests {
+    use super::chatgpt_route;
+
+    #[test]
+    fn chatgpt_prefix_is_stripped() {
+        assert_eq!(chatgpt_route("/chatgpt/responses"), Some("/responses"));
+        assert_eq!(
+            chatgpt_route("/chatgpt/responses?x=1"),
+            Some("/responses?x=1")
+        );
+        assert_eq!(chatgpt_route("/chatgptfoo/responses"), None);
+        assert_eq!(chatgpt_route("/v1/responses"), None);
+    }
 }

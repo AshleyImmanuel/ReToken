@@ -82,6 +82,29 @@ retoken wrap claude                     # starts the proxy and runs Claude Code 
 </details>
 
 <details>
+<summary><b>Codex CLI</b></summary>
+
+```bash
+retoken wrap codex          # works with a ChatGPT plan or an API key, for every agent Codex starts
+```
+
+`wrap` adds a `retoken` model provider on Codex's command line: `http://127.0.0.1:8888/chatgpt` when Codex is signed in with ChatGPT (forwarded to the ChatGPT Codex backend), `http://127.0.0.1:8888/v1` with an API key. To make it permanent, put the same provider in `~/.codex/config.toml`:
+
+```toml
+model_provider = "retoken"
+
+[model_providers.retoken]
+name = "ReToken"
+base_url = "http://127.0.0.1:8888/chatgpt"   # or http://127.0.0.1:8888/v1 with an API key
+wire_api = "responses"
+requires_openai_auth = true
+```
+
+Codex already caps each command's output (about 350 tokens per call, middle cut) before it reaches ReToken, and OpenAI caches its long fixed prefix automatically, so there is little left for a proxy to trim: ReToken currently forwards Codex's Responses requests unchanged. Tested with Codex CLI 0.169 on a ChatGPT plan.
+
+</details>
+
+<details>
 <summary><b>opencode</b></summary>
 
 Point the provider's base URL at `http://127.0.0.1:8888/v1`, then register the retrieval server in `opencode.jsonc`:
@@ -202,6 +225,7 @@ ReToken reads `retoken.json`, `.retoken.json` or `.retoken/config.json` from the
 | `upstream_timeout_secs` | `RETOKEN_UPSTREAM_TIMEOUT_SECS` | `60` | Connect and idle-read timeout to the provider |
 | `allowed_upstream_hosts` | `RETOKEN_ALLOWED_UPSTREAM_HOSTS` | any public host | Allowlist for custom upstreams |
 | `gemini_base_url` | `RETOKEN_GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com` | Upstream for Gemini API requests |
+| `chatgpt_base_url` | `RETOKEN_CHATGPT_BASE_URL` | `https://chatgpt.com/backend-api/codex` | Upstream for `/chatgpt/...` requests (Codex on a ChatGPT plan) |
 | `auto_update` | `RETOKEN_AUTO_UPDATE` | `install` | Daily update check: `install` (download, verify, restart; release binaries only), `notify` (log only) or `off` |
 
 Set `compression_enabled` and `prompt_caching_enabled` to `false` for a byte-for-byte pass-through. The full list, including memory limits, is in [`AI_INSTALL.md`](AI_INSTALL.md#step-4-choose-settings-optional).
