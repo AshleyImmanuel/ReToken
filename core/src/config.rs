@@ -19,13 +19,16 @@ pub struct AppConfig {
     /// read by the main agent, so shortening them saves output tokens and the main agent's
     /// context without changing what the user reads.
     pub subagent_terse_mode: bool,
-    /// Add a cache breakpoint after the `<system-reminder>` blocks Claude Code sends to every
-    /// subagent, so siblings read them from the cache (default: true; only markers change).
+    /// Add a cache breakpoint after the `<system-reminder>` blocks Claude Code sends at the start
+    /// of every conversation (main agent and subagents), so later sessions and sibling agents read
+    /// them from the cache (default: true; only markers change).
     pub shared_preamble_breakpoint: bool,
     /// Move a Claude Code subagent's opening context (deferred tools, environment, skills)
     /// from after its task text into the system prompt, so sibling subagents share it in the
-    /// prompt cache (default: true). Decided per conversation on its first turn, so changing it
-    /// only affects new conversations.
+    /// prompt cache (default: true). Not done for the main agent: its context carries a
+    /// per-session scratchpad path, so moving it ahead of the reminders would stop new sessions
+    /// from reusing them. Decided per conversation on its first turn, so changing it only
+    /// affects new conversations.
     pub subagent_context_lift: bool,
     /// Whether tool-output compression is enabled (default: true). Lossless (exact-duplicate
     /// removal) unless the client exposes a `*retoken_retrieve` tool, which also enables elision

@@ -17,7 +17,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// Pins kept after a restart (the newest ones).
-const MAX_PINS: usize = 20_000;
+const MAX_PINS: usize = 100_000;
 
 struct Pins {
     keys: HashSet<String>,

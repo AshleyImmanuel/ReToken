@@ -31,7 +31,8 @@ pub fn optimize_payload(
 
     // Phase 0: for Claude Code subagents, move the opening context into the system prompt so
     // siblings share it in the cache. Decided once per conversation (see `lift_pin`), so every
-    // turn of a conversation is laid out the same way.
+    // turn is laid out the same way. The main agent keeps its layout: its context carries a
+    // per-session scratchpad path, and its reminders are reused across sessions where they are.
     if is_subagent && crate::lift_pin::should_lift(json_body, config.subagent_context_lift) {
         compressors::opening::lift_opening_context(json_body);
     }
@@ -90,7 +91,7 @@ pub fn optimize_payload(
     if config.prompt_caching_enabled {
         match format {
             WireFormat::Anthropic => {
-                if is_subagent && config.shared_preamble_breakpoint {
+                if config.shared_preamble_breakpoint {
                     packer::inject_shared_preamble_breakpoint(json_body);
                 }
                 packer::inject_cache_breakpoint(

@@ -2189,13 +2189,15 @@ async fn test_system_role_messages_with_block_content_are_forwarded_intact() {
     });
 
     let ccr_store = Arc::new(CcrStore::open_in_memory().unwrap());
-    // Defaults: compression + prompt caching on.
+    // Defaults (compression + prompt caching on), with the opening-context move off: the
+    // message must then reach the provider where the client put it.
     let config = AppConfig {
-        anthropic_base_url: upstream_url,
+        anthropic_base_url: upstream_url.clone(),
         allow_private_upstreams: true,
+        subagent_context_lift: false,
         ..Default::default()
     };
-    let app = gateway::app(config, ccr_store).unwrap();
+    let app = gateway::app(config, ccr_store.clone()).unwrap();
 
     let env_text = "# Environment\nPrimary working directory: /repo\n".repeat(50);
     let body = serde_json::json!({
@@ -2219,6 +2221,31 @@ async fn test_system_role_messages_with_block_content_are_forwarded_intact() {
     assert_eq!(msgs.len(), 2, "no message dropped");
     assert_eq!(msgs[1]["role"], "system");
     assert_eq!(msgs[1]["content"][0]["text"], env_text, "content intact");
+
+    // For a Claude Code subagent with the move on (the default), the same text is moved into
+    // the system prompt, intact.
+    let lifted = AppConfig {
+        anthropic_base_url: upstream_url,
+        allow_private_upstreams: true,
+        ..Default::default()
+    };
+    let app = gateway::app(lifted, ccr_store).unwrap();
+    let mut body = body;
+    body["system"] = serde_json::json!([
+        {"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.332; cc_is_subagent=true;"},
+        {"type": "text", "text": "base"}
+    ]);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap();
+    assert_eq!(app.oneshot(req).await.unwrap().status(), 200);
+    let sent = captured.lock().await.clone();
+    assert_eq!(sent["messages"].as_array().unwrap().len(), 1);
+    let system = sent["system"].as_array().unwrap();
+    assert_eq!(system.last().unwrap()["text"], env_text, "moved intact");
 }
 
 /// Counts `cache_control` markers anywhere in a request.
