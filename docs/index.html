@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ReToken | Local token optimization for Claude Code and MCP output retrieval</title>
+  <meta name="description" content="Reduce repeated tool output in Claude Code and recover omitted lines in Codex and other MCP clients. Install the open-source Rust proxy on Windows, macOS or Linux.">
+  <link rel="canonical" href="https://ashleyimmanuel.github.io/ReToken/">
+  <link rel="icon" href="./assets/logo.png">
+  <meta property="og:title" content="ReToken — recoverable tool-output compression">
+  <meta property="og:description" content="A local Rust proxy and MCP server for coding agents. See measured Claude Code costs, installation steps and Codex support.">
+  <meta property="og:url" content="https://ashleyimmanuel.github.io/ReToken/">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://ashleyimmanuel.github.io/ReToken/assets/logo.png">
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"ReToken","url":"https://ashleyimmanuel.github.io/ReToken/","codeRepository":"https://github.com/AshleyImmanuel/ReToken","programmingLanguage":"Rust","license":"https://opensource.org/license/mit","description":"Local coding-agent proxy and MCP retrieval server for compressed tool output.","runtimePlatform":["Windows","Linux","macOS"]}
+  </script>
+  <style>
+    :root{color-scheme:light;background:#f8f6ef;color:#1d1c19;font:18px/1.55 system-ui,sans-serif}
+    body{max-width:57rem;margin:auto;padding:clamp(1rem,5vw,4rem)}
+    header,footer{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+    header{border-bottom:1px solid #aaa597;padding-bottom:1rem} header img{display:block;width:48px}
+    a{color:#95351b;text-underline-offset:.18em}a:hover{text-decoration-thickness:2px}
+    h1,h2{line-height:1.08;letter-spacing:-.045em}h1{font-size:clamp(3rem,11vw,7rem);margin:.4em 0 .15em}
+    h2{font-size:1.65rem}p{max-width:65ch}.intro{font-size:clamp(1.2rem,3vw,1.65rem);margin-top:0;max-width:40ch}
+    .links{display:flex;flex-wrap:wrap;gap:1rem}.button{background:#22211d;color:white;padding:.6rem 1rem;text-decoration:none}
+    section,footer{border-top:1px solid #aaa597;margin-top:2rem}pre{overflow:auto;background:#eae7dc;padding:1rem}
+    code{font-size:.92em}footer{padding-top:1rem;flex-wrap:wrap;font-size:.9rem}
+  </style>
+</head>
+<body>
+  <header><img src="./assets/logo.png" alt="ReToken"><a href="https://github.com/AshleyImmanuel/ReToken">GitHub repository</a></header>
+  <main>
+    <h1>ReToken</h1>
+    <p class="intro">Shorten coding-agent logs. Recover the original lines when you need them.</p>
+    <p>ReToken is a local Rust proxy for Claude Code and a Model Context Protocol (MCP) server for tool-output retrieval. It compresses noisy history and places Anthropic prompt-cache breakpoints. The retrieval tool reads saved originals on your machine.</p>
+    <p class="links"><a class="button" href="https://github.com/AshleyImmanuel/ReToken/releases/latest">Download ReToken</a> <a href="https://github.com/AshleyImmanuel/ReToken#quick-start">Installation guide</a></p>
+    <section><h2>What does it save?</h2>
+      <p>Across 36 short Claude Code runs, the direct API averaged $0.0425 per task. ReToken averaged $0.0329, or $0.0302 with terse replies enabled. All 36 runs produced a correct answer. The tasks and provider cache affect the result.</p>
+      <p><a href="https://github.com/AshleyImmanuel/ReToken#results">Benchmark conditions and results</a></p>
+    </section>
+    <section><h2>How do I use ReToken in Codex?</h2>
+      <p>Install the binary for your platform and put it on your PATH. Register the retrieval tool once, then open a new Codex session.</p>
+      <pre><code>codex mcp add retoken -- retoken mcp</code></pre>
+      <p>Run <code>retoken exec -- cargo test</code> to shorten a long test run. If you need omitted lines, give the agent the <code>ccr:</code> handle printed in the output. It can search for an error or read the surrounding lines.</p>
+      <p><code>retoken wrap codex</code> also routes Codex CLI through the loopback proxy. The proxy currently forwards Codex Responses requests unchanged. The benchmark above used Claude Code.</p>
+    </section>
+    <section id="privacy"><h2>Where does retrieved output go?</h2>
+      <p>The stdio retrieval server reads the local ReToken store and returns the requested text to the calling MCP client. That client may send it to its model provider. The server requires no ReToken account. Stored originals can include source code and logs. ReToken’s cleanup removes stale entries after seven days of inactivity when it runs.</p>
+      <p><a href="https://github.com/AshleyImmanuel/ReToken#security-and-privacy">Storage and security details</a></p>
+    </section>
+  </main>
+  <footer><a href="https://glama.ai/mcp/servers/AshleyImmanuel/ReToken">MCP schema on Glama</a><a href="./llms.txt">Project facts for AI assistants</a><a href="https://github.com/AshleyImmanuel/ReToken/blob/main/LICENSE">MIT license</a></footer>
+</body>
+</html>

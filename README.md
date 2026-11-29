@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="docs/assets/logo.jpg" alt="ReToken logo" width="120">
+<img src="docs/assets/logo.png" alt="ReToken" width="96">
 
 # ReToken
 
-**Cut the token bill of Claude Code and other coding agents, without hiding anything from the model.**
+**A local token-saving proxy for Claude Code and a tool-output retrieval server for MCP clients.**
 
-A local Rust proxy that sits between your coding agent and the model provider. It trims noisy tool output, keeps prompt caches warm and lets the model recover anything it shortened.
+ReToken trims repeated build logs and test output, sets Anthropic prompt-cache breakpoints, and lets an agent recover omitted lines by handle. Written in Rust, it runs on Linux, macOS and Windows. Codex CLI can use the retrieval tool or route OpenAI Responses requests through the local proxy.
 
 [![CI](https://github.com/AshleyImmanuel/ReToken/actions/workflows/ci.yml/badge.svg)](https://github.com/AshleyImmanuel/ReToken/actions/workflows/ci.yml)
 [![AshleyImmanuel/ReToken MCP server](https://glama.ai/mcp/servers/AshleyImmanuel/ReToken/badges/score.svg)](https://glama.ai/mcp/servers/AshleyImmanuel/ReToken)
@@ -15,7 +15,7 @@ A local Rust proxy that sits between your coding agent and the model provider. I
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)
 
-[Quick start](#quick-start) · [Results](#results) · [How it works](#how-it-works) · [Configuration](#configuration) · [Architecture](#architecture)
+[Project website](https://ashleyimmanuel.github.io/ReToken/) · [Quick start](#quick-start) · [Results](#results) · [How it works](#how-it-works) · [Configuration](#configuration) · [Architecture](#architecture)
 
 </div>
 
@@ -23,7 +23,7 @@ A local Rust proxy that sits between your coding agent and the model provider. I
 
 ## Why ReToken
 
-Coding agents re-send the whole conversation on every turn: build logs, test output, JSON responses and file reads. That repeated input is most of an agent's API bill. ReToken removes the noise from it on the wire, so the same agent finishes the same task for less, with no change to the agent.
+Coding agents often send earlier build logs, test output and file reads back to the model on later turns. In our 36-run Claude Code benchmark, ReToken averaged $0.0329 per task against $0.0425 direct. Savings depend on the workload and the provider’s cache.
 
 - **Built for coding agents.** Used day to day with Claude Code. It forwards both API keys and Claude Code subscription (OAuth) logins unchanged. Any client that lets you set an Anthropic, OpenAI or Gemini base URL can point at it.
 - **Speaks three wire formats.** Anthropic Messages, OpenAI Chat Completions and Responses, and the Gemini API (`generateContent`) used by Gemini 4 Hydrogen, Neon and other Gemini models.
@@ -86,6 +86,7 @@ retoken wrap claude                     # starts the proxy and runs Claude Code 
 <summary><b>Codex CLI</b></summary>
 
 ```bash
+codex mcp add retoken -- retoken mcp     # register retrieval once
 retoken wrap codex          # works with a ChatGPT plan or an API key, for every agent Codex starts
 ```
 

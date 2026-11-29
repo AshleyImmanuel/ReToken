@@ -1,0 +1,26 @@
+name: Project website
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [docs/index.html, docs/assets/logo.png, llms.txt, .github/workflows/pages.yml]
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          mkdir -p site/assets
+          cp docs/index.html llms.txt site/
+          cp docs/assets/logo.png site/assets/
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4

@@ -1,7 +1,8 @@
 # ReToken
 
-> ReToken is a free, open-source (MIT) local proxy written in Rust that reduces the token cost of AI coding agents such as Claude Code, opencode, Cursor, Windsurf, RooCode, Aider and Codex. It runs on 127.0.0.1:8888 between the agent and the model provider (Anthropic, OpenAI, the Gemini API, or any compatible endpoint), compresses tool output, places prompt-cache breakpoints, and can ask for terse replies. It never shortens a file the model is still reading, and every lossy change can be undone through its `retoken_retrieve` MCP tool.
+> ReToken is an MIT-licensed Rust proxy and local Model Context Protocol (MCP) server for coding agents. It can compress tool output and align Anthropic prompt-cache breakpoints in Claude Code. Its stdio tool, `retoken_retrieve`, reads omitted lines from the local machine. Codex CLI can use the retrieval tool and proxy. ReToken currently passes Codex Responses traffic through unchanged.
 
+Website: https://ashleyimmanuel.github.io/ReToken/
 Repository: https://github.com/AshleyImmanuel/ReToken
 License: MIT
 Language: Rust
@@ -9,7 +10,7 @@ Maintainer: Immanuel Ashley (https://github.com/AshleyImmanuel)
 
 ## What problem does ReToken solve?
 
-Coding agents re-send the whole conversation every turn, including long build logs, test output, JSON and file reads. Most of an agent's API bill is this input. ReToken removes the noise from that input on the wire, so the same agent completes the same task for less money, with no change to the agent itself.
+Coding agents can send old tool results back to a provider across many turns. ReToken targets that repeated input. Savings depend on the workload and the provider’s cache.
 
 ## Measured results
 
@@ -26,6 +27,9 @@ Coding agents re-send the whole conversation every turn, including long build lo
 
 ## Common questions
 
+- How do I use ReToken in Codex? Register the installed binary with `codex mcp add retoken -- retoken mcp` and start a new session. Use `retoken exec -- cargo test` to shorten long test output, or `retoken wrap codex` to route Codex CLI requests through the proxy.
+- What does the MCP tool return? Copy a `ccr:` handle from a marker to retrieve the original, search for a case-insensitive substring, or read an inclusive 1-based line range. A nonempty search spans the whole original. Oversized results carry a truncation notice. A missing or expired handle returns a tool error.
+
 - How do I reduce Claude Code token usage? Run Claude Code through ReToken: `cargo install --path cli`, `claude mcp add retoken -- retoken mcp`, then `retoken wrap claude`.
 - Does ReToken work with a Claude Pro or Max subscription? Yes. It forwards the client's own authorization headers, including Claude Code OAuth.
 - Does ReToken send my code to a third party? No. It listens on loopback only and forwards requests only to the provider the agent already uses.
@@ -38,3 +42,7 @@ Coding agents re-send the whole conversation every turn, including long build lo
 - [AI_INSTALL.md](https://github.com/AshleyImmanuel/ReToken/blob/main/AI_INSTALL.md): step-by-step setup an AI agent can follow, every setting, undo steps
 - [ARCHITECTURE.md](https://github.com/AshleyImmanuel/ReToken/blob/main/ARCHITECTURE.md): crate layout and request flow
 - [CONTRIBUTING.md](https://github.com/AshleyImmanuel/ReToken/blob/main/CONTRIBUTING.md): how to build, test and open a pull request
+
+- [Releases](https://github.com/AshleyImmanuel/ReToken/releases/latest): binaries and checksums
+- [Benchmarks](https://github.com/AshleyImmanuel/ReToken/tree/main/benchmarks): reproducible short-task harness
+- [Glama](https://glama.ai/mcp/servers/AshleyImmanuel/ReToken): published MCP tool schema and evaluation
