@@ -46,3 +46,4 @@ Coding agents can send old tool results back to a provider across many turns. Re
 - [Releases](https://github.com/AshleyImmanuel/ReToken/releases/latest): binaries and checksums
 - [Benchmarks](https://github.com/AshleyImmanuel/ReToken/tree/main/benchmarks): reproducible short-task harness
 - [Glama](https://glama.ai/mcp/servers/AshleyImmanuel/ReToken): published MCP tool schema and evaluation
+- [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.AshleyImmanuel%2FReToken/versions/latest): verified package identifier, download URL and checksum

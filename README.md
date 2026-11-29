@@ -70,6 +70,8 @@ cd ReToken
 cargo install --path cli        # installs `retoken` into ~/.cargo/bin
 ```
 
+**Desktop MCP installation.** Clients that support MCP bundles can install [retoken.mcpb](https://github.com/AshleyImmanuel/ReToken/releases/download/v1.3.0/retoken.mcpb). The bundle uses Node.js to start the included native retrieval server. Run the ReToken CLI or proxy on the same machine to create retrievable output. See the [official MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.AshleyImmanuel%2FReToken/versions/latest) for the published version and checksum.
+
 **2. Connect your agent**
 
 <details open>
