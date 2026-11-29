@@ -640,15 +640,31 @@ pub fn usage_from_object(provider: &Provider, usage_obj: &serde_json::Value) -> 
                 .or_else(|| usage_obj.get("completion_tokens"))
                 .and_then(|v| v.as_u64())
                 .map(|v| v as usize);
+            // Chat Completions, Responses (`input_tokens_details`, e.g. Codex on the ChatGPT
+            // backend) and Anthropic-style field names.
             usage.cached_tokens = usage_obj
                 .get("prompt_tokens_details")
                 .and_then(|d| d.get("cached_tokens"))
+                .or_else(|| {
+                    usage_obj
+                        .get("input_tokens_details")
+                        .and_then(|d| d.get("cached_tokens"))
+                })
                 .or_else(|| usage_obj.get("cache_read_input_tokens"))
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            usage.cache_write_tokens = usage_obj
+                .get("cache_creation_input_tokens")
                 .and_then(|v| v.as_u64())
                 .map(|v| v as usize);
             usage.reasoning_tokens = usage_obj
                 .get("completion_tokens_details")
                 .and_then(|d| d.get("reasoning_tokens"))
+                .or_else(|| {
+                    usage_obj
+                        .get("output_tokens_details")
+                        .and_then(|d| d.get("reasoning_tokens"))
+                })
                 .or_else(|| {
                     usage_obj
                         .get("output_tokens_details")
@@ -662,6 +678,28 @@ pub fn usage_from_object(provider: &Provider, usage_obj: &serde_json::Value) -> 
     }
 
     usage
+}
+
+#[cfg(test)]
+mod generic_usage_tests {
+    use super::*;
+
+    #[test]
+    fn responses_usage_through_a_custom_upstream_is_read() {
+        let generic = Provider::Generic {
+            name: "chatgpt".into(),
+            base_url: "https://chatgpt.com/backend-api/codex".into(),
+        };
+        let usage = usage_from_object(
+            &generic,
+            &serde_json::json!({
+                "input_tokens": 16000, "input_tokens_details": {"cached_tokens": 15000},
+                "output_tokens": 900, "output_tokens_details": {"reasoning_tokens": 700}
+            }),
+        );
+        assert_eq!(usage.cached_tokens, Some(15000));
+        assert_eq!(usage.reasoning_tokens, Some(700));
+    }
 }
 
 /// Returns true if the header is sensitive and should NEVER be logged or leaked.

@@ -32,6 +32,16 @@ impl Drop for StreamTelemetryGuard {
         if self.failed {
             rec.errors = 1;
         }
+        tracing::info!(
+            "Stream usage: provider={} model={} input={:?} cached={:?} cache_write={:?} output={:?} reasoning={:?}",
+            rec.provider,
+            rec.model,
+            rec.input_tokens,
+            rec.cached_tokens,
+            rec.cache_write_tokens,
+            rec.output_tokens,
+            rec.reasoning_tokens
+        );
         // Record synchronously when uncontended, so stats read right after a stream ends
         // include it; defer to the runtime only if another request holds the lock.
         if let Ok(mut tel) = self.telemetry.try_lock() {

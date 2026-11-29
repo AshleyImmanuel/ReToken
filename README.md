@@ -102,6 +102,8 @@ requires_openai_auth = true
 
 Codex already caps each command's output (about 350 tokens per call, middle cut) before it reaches ReToken, and OpenAI caches its long fixed prefix automatically, so there is little left for a proxy to trim: ReToken currently forwards Codex's Responses requests unchanged. Tested with Codex CLI 0.169 on a ChatGPT plan.
 
+Where Codex's tokens go, measured through the proxy (GPT-6.2 Astra, ChatGPT plan): every request carries a fixed prefix of about 21.5k tokens (tool definitions about 9k, base instructions about 7k, the skill list about 6.6k with 193 skills installed). The ChatGPT backend caches it per session only: the first request of every session and sub-agent pays for all of it, later requests in the session read almost all of it from cache (21,504 of 21,629 tokens). Pointing every session at one `prompt_cache_key` did not change that, so ReToken leaves the key alone. What cuts Codex usage is a smaller prefix (uninstall skills and plugins you do not use; each skill adds to every request) and a lower `model_reasoning_effort` for routine work. `retoken stats` and the proxy log (`Stream usage:` lines) show input, cached and output tokens per request.
+
 </details>
 
 <details>
