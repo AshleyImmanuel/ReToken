@@ -99,7 +99,7 @@ Defaults suit most users. Settings come from `retoken.json`, `.retoken.json` or 
 
 | Setting (file key / env var) | Default | Effect |
 |---|---|---|
-| `terse_mode` / `RETOKEN_TERSE_MODE` | `false` | Asks the model for terse prose replies (code, commands and tool inputs stay normal). Lowest cost and fewest turns in our benchmark. Ask the user: it changes the assistant's writing style. |
+| `terse_mode` / `RETOKEN_TERSE_MODE` | `true` | Asks the model for terse prose replies (code, commands and tool inputs stay normal). Lowest cost and fewest turns in our benchmark. Tell the user: it changes the assistant's writing style; `false` turns it off. |
 | `compression_enabled` / `RETOKEN_COMPRESSION_ENABLED` | `true` | Tool-output compression (deduplication always; lossy elision only with Step 3). |
 | `prompt_caching_enabled` / `RETOKEN_PROMPT_CACHING_ENABLED` | `true` | Anthropic cache breakpoint placement. Respects the client's breakpoints and TTL. |
 | `cache_enabled` / `RETOKEN_CACHE_ENABLED` | `true` | Exact-match response cache for identical non-streaming, deterministic requests. |

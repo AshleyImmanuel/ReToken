@@ -1204,7 +1204,7 @@ async fn test_default_preserves_comments_and_prose_losslessly() {
     let mut config = AppConfig::default();
     config.anthropic_base_url = upstream_url;
     config.allow_private_upstreams = true;
-    // Default config has terse_mode = false, compression_enabled = false, ccr_enabled = false
+    // Defaults: terse mode and compression on, ccr_enabled off
 
     let app = gateway::app(config, ccr_store).unwrap();
 
@@ -1246,7 +1246,7 @@ fn process_payment(user: &User) {
         .body(Body::from(serde_json::to_vec(&payload).unwrap()))
         .unwrap();
 
-    let resp = app.oneshot(req).await.unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), 200);
 
     let forwarded_bytes = captured_body.lock().await.clone();
@@ -1257,13 +1257,38 @@ fn process_payment(user: &User) {
     assert!(forwarded_str.contains("Audit log before state transition"));
     // Middle lines must NOT be elided
     assert!(forwarded_str.contains("// Line 7"));
-    // Terse persona must NOT be injected by default
-    assert!(!forwarded_str.contains("ReToken terse mode"));
     // Prompt caching is on by default: a breakpoint is added, but the user's text is unchanged
     let forwarded: serde_json::Value = serde_json::from_slice(&forwarded_bytes).unwrap();
     let block = &forwarded["messages"][0]["content"][0];
     assert_eq!(block["cache_control"]["type"], "ephemeral");
     assert_eq!(block["text"], payload["messages"][0]["content"]);
+    // Terse mode is on by default: the persona goes into the system prompt, not the message
+    assert!(forwarded["system"]
+        .to_string()
+        .contains(retoken_core::config::PERSONA_MARKER));
+
+    // A session whose opening message already carries the persona (the `retoken hook`
+    // SessionStart hook) does not get a second copy in the system prompt.
+    let hooked = serde_json::json!({
+        "model": "claude-3-opus",
+        "system": "base",
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "<system-reminder>[ReToken terse mode] Be brief.</system-reminder>"},
+            {"type": "text", "text": "hello"}
+        ]}]
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/messages")
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(&hooked).unwrap()))
+        .unwrap();
+    assert_eq!(app.oneshot(req).await.unwrap().status(), 200);
+    let forwarded: serde_json::Value =
+        serde_json::from_slice(&captured_body.lock().await.clone()).unwrap();
+    assert!(!forwarded["system"]
+        .to_string()
+        .contains(retoken_core::config::PERSONA_MARKER));
 }
 
 #[tokio::test]
@@ -1586,6 +1611,7 @@ async fn test_openai_codex_prefix_caching_canonicalization() {
     config.openai_base_url = upstream_url;
     config.allow_private_upstreams = true;
     config.prompt_caching_enabled = true; // Enable prefix optimization
+    config.terse_mode = false; // compare the system message as the client sent it
 
     let app = gateway::app(config, ccr_store).unwrap();
 
@@ -2227,6 +2253,7 @@ async fn test_system_role_messages_with_block_content_are_forwarded_intact() {
     let lifted = AppConfig {
         anthropic_base_url: upstream_url,
         allow_private_upstreams: true,
+        terse_mode: false, // the moved text must be the last system block
         ..Default::default()
     };
     let app = gateway::app(lifted, ccr_store).unwrap();

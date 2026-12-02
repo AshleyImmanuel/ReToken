@@ -118,6 +118,52 @@ fn command_text(input: &Value) -> Option<String> {
     }
 }
 
+/// True if `cmd` is a single, plain, typically noisy command (a test run, build, install or
+/// linter) that can safely be run as `retoken exec -- <cmd>` instead: one program with its
+/// arguments, optionally `2>&1`, and nothing that a wrapper would change the meaning of (no
+/// pipes, chains, other redirections, substitutions, variable assignments or `cd`).
+pub fn is_wrappable_noisy_command(cmd: &str) -> bool {
+    let trimmed = cmd.trim();
+    let without_merge = trimmed.replace("2>&1", " ");
+    if trimmed.is_empty()
+        || trimmed.contains('\n')
+        || without_merge
+            .chars()
+            .any(|c| matches!(c, '|' | ';' | '&' | '<' | '>' | '`' | '(' | ')' | '$'))
+    {
+        return false;
+    }
+    let sequence = parse_command(trimmed);
+    let [pipeline] = sequence.as_slice() else {
+        return false;
+    };
+    let [words] = pipeline.as_slice() else {
+        return false;
+    };
+    let Some(first) = words.first() else {
+        return false;
+    };
+    if is_assignment(first) {
+        return false;
+    }
+    let program = program_name(first);
+    let has = |needle: &str| words.iter().skip(1).any(|w| w == needle);
+    match program.as_str() {
+        "cargo" | "npm" | "npx" | "pnpm" | "yarn" | "bun" | "deno" | "pytest" | "tox" | "nox"
+        | "go" | "mvn" | "mvnw" | "gradle" | "gradlew" | "make" | "cmake" | "ninja" | "msbuild"
+        | "dotnet" | "tsc" | "eslint" | "jest" | "vitest" | "mocha" | "rspec" | "rake"
+        | "composer" | "phpunit" | "pip" | "pip3" | "ruff" | "mypy" | "flake8" | "pylint"
+        | "terraform" => true,
+        "python" | "python3" | "py" => {
+            has("pytest") || has("unittest") || has("pip") || has("mypy") || has("tox")
+        }
+        "uv" | "poetry" | "pipenv" | "hatch" => {
+            has("pytest") || has("test") || has("install") || has("sync") || has("build")
+        }
+        _ => false,
+    }
+}
+
 /// True if the command's output is content the agent asked to read: every command in it
 /// that prints something shows file contents, search results or git output.
 ///
@@ -344,6 +390,37 @@ mod tests {
         assert!(is_read_command("git status"));
         assert!(is_read_command("git log --stat -30"));
         assert!(!is_read_command("cargo test --workspace"));
+    }
+
+    #[test]
+    fn only_plain_noisy_commands_are_wrapped() {
+        for yes in [
+            "cargo test",
+            "cargo test --workspace 2>&1",
+            "npm run build",
+            "python -m pytest -q",
+            "python -m unittest discover -v",
+            "uv run pytest",
+            "go test ./...",
+            "dotnet build",
+        ] {
+            assert!(is_wrappable_noisy_command(yes), "should wrap: {yes}");
+        }
+        for no in [
+            "cd repo && cargo test",
+            "cargo test | tail -20",
+            "cargo test > out.txt",
+            "RUST_LOG=debug cargo test",
+            "npm test; echo done",
+            "cargo test &",
+            "python script.py",
+            "git status",
+            "cat Cargo.toml",
+            "echo $(cargo test)",
+            "",
+        ] {
+            assert!(!is_wrappable_noisy_command(no), "should not wrap: {no}");
+        }
     }
 
     #[test]

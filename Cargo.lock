@@ -311,6 +311,7 @@ dependencies = [
  "gateway",
  "reqwest",
  "retoken_core",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",

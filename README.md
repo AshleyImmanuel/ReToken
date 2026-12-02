@@ -27,7 +27,7 @@ Coding agents often send earlier build logs, test output and file reads back to 
 
 - **Built for coding agents.** Used day to day with Claude Code. It forwards both API keys and Claude Code subscription (OAuth) logins unchanged. Any client that lets you set an Anthropic, OpenAI or Gemini base URL can point at it.
 - **Speaks three wire formats.** Anthropic Messages, OpenAI Chat Completions and Responses, and the Gemini API (`generateContent`) used by Gemini 4 Hydrogen, Neon and other Gemini models.
-- **Helps where a proxy can't reach.** `retoken exec` shortens command output before an agent sees it, for apps like Google Antigravity whose model traffic cannot be redirected.
+- **Helps where a proxy can't reach.** `retoken exec` shortens command output before an agent sees it, for apps like Google Antigravity and the Claude desktop app whose model traffic cannot be redirected (`retoken hook install` sets it up for Claude Code).
 - **Stays on your machine.** Listens on `127.0.0.1` only and forwards each request to the provider your agent already uses, with the agent's own credentials.
 - **Every lossy change can be undone.** The model can fetch the original of anything ReToken shortened through the `retoken_retrieve` MCP tool.
 
@@ -171,6 +171,20 @@ See [`docs/antigravity.md`](docs/antigravity.md) for the MCP setup and what `ret
 </details>
 
 <details>
+<summary><b>Claude desktop app (Code tab)</b></summary>
+
+The desktop app sets its own API address, so its traffic cannot go through the proxy. Claude Code hooks bring ReToken into the session instead:
+
+```bash
+retoken hook install             # noisy commands run through `retoken exec`, replies in terse mode
+retoken hook install --no-terse  # command trimming only
+```
+
+This writes to `~/.claude/settings.json`, so it applies to every Claude Code session: desktop app, terminal and IDE. Before a Bash or PowerShell call runs, a single plain test, build, install or lint command (`cargo test`, `npm run build`, `python -m pytest`…) is rewritten to `retoken exec -- <command>`. The command and its exit code stay the same, but long output keeps only its errors, failures and summaries, and the full log is saved for `retoken_retrieve`. Commands with pipes, chains, redirections or variables run unchanged. A SessionStart hook adds the terse-mode persona (below) to every session; sessions that also go through the proxy get it once, not twice. `retoken stats` shows what the hooks saved, and `retoken hook uninstall` removes them. Register `retoken mcp` too, so the model can fetch elided lines.
+
+</details>
+
+<details>
 <summary><b>Aider and other CLI agents</b></summary>
 
 ```bash
@@ -216,7 +230,7 @@ flowchart LR
 2. **Noise goes, failures stay.** Large build, test and log output is shortened, but errors, assertion details and test summaries are always kept, along with the unusual line a few lines above a crash that often explains it (an untagged "falling back to…" or "timed out"). Large uniform JSON arrays keep their first and last items, any error items and statistical outliers. Exact repeats of earlier tool output become a reference to the first copy.
 3. **Lossy only when reversible.** Lossy changes are applied only when the agent exposes the `retoken_retrieve` tool. Without it, ReToken makes lossless changes only. User prompts, system instructions, assistant history, tool definitions and code comments are never altered.
 4. **Prompt caches stay warm.** Each tool result changes at most once, so history stays byte-stable. ReToken places Anthropic cache breakpoints (following the client's TTL, including a rolling breakpoint on the conversation tail) and orders OpenAI tools deterministically, so repeated history is billed at the cached rate. For Gemini, ReToken adds no cache markers; Gemini's own implicit prefix caching, where the model supports it, benefits from the same byte-stable history.
-5. **Optional terse mode.** Asks the model for short prose replies while keeping code, commands and tool inputs unchanged.
+5. **Terse mode (on by default).** A compact persona (about 380 tokens) asks for short prose replies: answer first, no ceremony or narration between tool calls. Every number, negation, warning, code span, path and error stays exact; security warnings, destructive actions, ordered steps and questions to the user stay in full sentences; code, files, commits and docs are written normally. The host's own output rules win, and asking for normal replies turns it off for the session. Set `RETOKEN_TERSE_MODE=false` to turn it off everywhere.
 
 ## Configuration
 
@@ -230,7 +244,7 @@ ReToken reads `retoken.json`, `.retoken.json` or `.retoken/config.json` from the
 | :--- | :--- | :--- | :--- |
 | `compression_enabled` | `RETOKEN_COMPRESSION_ENABLED` | `true` | Tool-output compression (lossless unless the retrieval tool is present) |
 | `prompt_caching_enabled` | `RETOKEN_PROMPT_CACHING_ENABLED` | `true` | Anthropic cache breakpoints and OpenAI prefix canonicalization |
-| `terse_mode` | `RETOKEN_TERSE_MODE` | `false` | Ask the model for terse prose replies |
+| `terse_mode` | `RETOKEN_TERSE_MODE` | `true` | Ask the model for terse prose replies (also read by the `retoken hook` session hook) |
 | `subagent_context_lift` | `RETOKEN_SUBAGENT_CONTEXT_LIFT` | `true` | Multi-agent: move each Claude Code subagent's shared opening context into the cached system prompt so sibling agents read it instead of writing it (see [Multi-agent runs](#multi-agent-runs)) |
 | `shared_preamble_breakpoint` | `RETOKEN_SHARED_PREAMBLE_BREAKPOINT` | `true` | Cache breakpoint after the reminders a conversation starts with, when the client has not placed one (Claude Code does for the main agent, not for subagents); only cache markers change |
 | `subagent_terse_mode` | `RETOKEN_SUBAGENT_TERSE_MODE` | `false` | Terse replies for Claude Code subagents only (their replies are read by the main agent, not by you) |
@@ -254,6 +268,7 @@ Set `compression_enabled` and `prompt_caching_enabled` to `false` for a byte-for
 | `retoken wrap <cmd>` | Run an agent through the proxy, starting it if needed |
 | `retoken exec -- <cmd>` | Run a command and print its output with noise removed (errors and summaries kept, exit code preserved) |
 | `retoken mcp` | Serve the `retoken_retrieve` tool over MCP (stdio) |
+| `retoken hook install [--no-terse]` / `uninstall` | Claude Code hooks for sessions the proxy can't reach, such as the desktop app: noisy commands go through `retoken exec`, and replies use terse mode |
 | `retoken doctor` | Diagnose proxy status, latency, config, storage and connectivity |
 | `retoken stats` | Show live token savings, cache hit ratio and data transferred |
 | `retoken cache [status\|clear\|invalidate <key>]` | Inspect or clear the response cache |
@@ -314,7 +329,7 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the request data flow.
 
 ## Project status
 
-ReToken is in active development and its author uses it daily with Claude Code. The default configuration is conservative: lossless rewriting plus cache breakpoints. Lossy elision, terse mode and proxy-side CCR replay change what the model sees, so they are opt-in or gated on the retrieval tool. CCR replay in particular has not been tested against high-volume production traffic.
+ReToken is in active development and its author uses it daily with Claude Code. The default configuration is conservative: lossless rewriting plus cache breakpoints. Lossy elision and proxy-side CCR replay change what the model sees, so they are opt-in or gated on the retrieval tool. Terse mode is on by default and changes only the style of prose replies (`RETOKEN_TERSE_MODE=false` turns it off). CCR replay in particular has not been tested against high-volume production traffic.
 
 Planned: `retoken trace` for per-request payload inspection, and `retoken benchmark` for one-command cost measurement.
 

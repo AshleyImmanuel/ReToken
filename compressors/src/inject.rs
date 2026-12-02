@@ -144,6 +144,30 @@ pub fn inject_ccr_tool(body: &mut Value) {
     inject_ccr_tool_for_provider(body, true);
 }
 
+/// True if one of the conversation's first two messages contains `needle`: where a client's
+/// session-start context lands (Claude Code puts SessionStart hook output in the first user
+/// message). Reads Anthropic/OpenAI `messages` and Gemini `contents`, string or block content.
+pub fn opening_messages_contain(body: &Value, needle: &str) -> bool {
+    let text_has = |v: &Value| v.as_str().is_some_and(|s| s.contains(needle));
+    let blocks_have = |blocks: Option<&Value>| match blocks {
+        Some(Value::String(s)) => s.contains(needle),
+        Some(Value::Array(parts)) => parts.iter().any(|p| text_has(&p["text"])),
+        _ => false,
+    };
+    let opening = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_array)
+            .map(|m| m.iter().take(2).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    opening("messages")
+        .into_iter()
+        .any(|m| blocks_have(m.get("content")))
+        || opening("contents")
+            .into_iter()
+            .any(|m| blocks_have(m.get("parts")))
+}
+
 /// Inject the output persona prompt to force terse LLM output, respecting provider protocols.
 pub fn inject_output_persona_for_provider(body: &mut Value, persona: &str, is_anthropic: bool) {
     if persona.trim().is_empty() {
@@ -237,6 +261,26 @@ pub fn inject_output_persona(body: &mut Value, persona: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn finds_session_context_in_opening_messages_only() {
+        let block = json!({"type": "text", "text": "<system-reminder>[ReToken terse mode] x</system-reminder>"});
+        let anthropic = json!({"messages": [{"role": "user", "content": [block]}]});
+        assert!(opening_messages_contain(&anthropic, "[ReToken terse mode]"));
+
+        let gemini =
+            json!({"contents": [{"role": "user", "parts": [{"text": "[ReToken terse mode]"}]}]});
+        assert!(opening_messages_contain(&gemini, "[ReToken terse mode]"));
+
+        let later = json!({"messages": [
+            {"role": "user", "content": "a"}, {"role": "assistant", "content": "b"},
+            {"role": "user", "content": "[ReToken terse mode]"}]});
+        assert!(!opening_messages_contain(&later, "[ReToken terse mode]"));
+        assert!(!opening_messages_contain(
+            &json!({}),
+            "[ReToken terse mode]"
+        ));
+    }
 
     #[test]
     fn test_anthropic_persona_injection_top_level_string() {

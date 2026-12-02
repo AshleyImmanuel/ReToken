@@ -37,7 +37,13 @@ pub fn optimize_payload(
         compressors::opening::lift_opening_context(json_body);
     }
 
-    let terse = config.terse_mode || (config.subagent_terse_mode && is_subagent);
+    // A session started with `retoken hook install` already carries the persona in its
+    // opening message; adding it to the system prompt as well would only cost tokens.
+    let terse = (config.terse_mode || (config.subagent_terse_mode && is_subagent))
+        && !compressors::inject::opening_messages_contain(
+            json_body,
+            retoken_core::config::PERSONA_MARKER,
+        );
     let persona = if terse { &config.persona_prompt } else { "" };
 
     // Phase 1: Provider-aware heuristic compression pipeline (only run if compression_enabled)

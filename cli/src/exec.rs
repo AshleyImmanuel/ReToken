@@ -30,7 +30,10 @@ pub fn run_exec(command: Vec<String>) -> anyhow::Result<i32> {
     });
     let mut stdout = std::io::stdout().lock();
     match printed {
-        Some(short) => writeln!(stdout, "{short}")?,
+        Some(short) => {
+            writeln!(stdout, "{short}")?;
+            crate::savings::record(output.len(), short.len() + 1);
+        }
         None => stdout.write_all(&output)?,
     }
     stdout.flush()?;

@@ -22,6 +22,7 @@ mod calls;
 mod classify;
 mod policy;
 
+pub use classify::is_wrappable_noisy_command;
 pub use policy::{ccr_size_threshold, log_line_threshold, shorten_command_output};
 
 use serde_json::Value;

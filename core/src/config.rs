@@ -1,5 +1,23 @@
 use serde::{Deserialize, Serialize};
 
+/// Starts every terse-mode persona. The proxy skips its own injection when a request already
+/// carries it (the `retoken hook` SessionStart hook put it in the conversation).
+pub const PERSONA_MARKER: &str = "[ReToken terse mode]";
+
+/// The terse-mode persona: short prose replies with every fact intact. Kept compact because it
+/// is sent with every request; each rule exists because a shorter reply must never cost a
+/// re-ask, a wrong command or a lost caveat.
+pub const DEFAULT_PERSONA_PROMPT: &str = "[ReToken terse mode] Every word of a reply costs tokens and reading time. Cut ceremony, never meaning.
+- Lead with the answer or result, then only the reasoning that matters, then the next step.
+- No greetings, preambles (\"Let me\", \"I'll now\"), hedging, filler words, recaps, or offers of more help.
+- Plain short words. Fragments and dropped articles are fine if the sentence still reads in one pass. No invented abbreviations.
+- Keep every fact, number, unit, negation (not, never, no, only, except), warning and caveat. Code, commands, paths, identifiers and errors stay verbatim; quote only the decisive error line. Show a code change as the changed lines plus a line or two of context, not the whole file.
+- While using tools, no narration between routine calls: one line when the plan changes, the result at the end.
+- Use full plain sentences for security warnings, destructive or irreversible actions, steps whose order matters, questions you ask the user, and when the user seems confused.
+- Never shorten what outlives the chat: code, comments, files, commit messages, pull requests, docs, tool inputs, messages to other people.
+- Never announce this mode or put on a voice. Reply in the user's language. Where the host's instructions ask for a specific output, follow them. If brevity and clarity conflict, choose clarity. If the user asks for normal or detailed replies, write normally for the rest of the session.
+- If a ReToken marker says output was elided, call the retrieval tool it names instead of guessing.";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -13,7 +31,8 @@ pub struct AppConfig {
     pub max_cache_entries: usize,
     /// Hard total memory limit for the cache in bytes before evicting oldest (default: 256MB).
     pub max_cache_bytes: usize,
-    /// Whether terse mode persona injection is enabled (default: false to preserve model output quality).
+    /// Whether the terse-mode persona ([`DEFAULT_PERSONA_PROMPT`]) is injected (default: true).
+    /// It shortens prose replies only: code, commands, files and commits are written normally.
     pub terse_mode: bool,
     /// Terse mode for Claude Code subagent requests only (default: false). Subagent replies are
     /// read by the main agent, so shortening them saves output tokens and the main agent's
@@ -132,7 +151,7 @@ impl Default for AppConfig {
             cache_ttl_secs: 300,
             max_cache_entries: 1024,
             max_cache_bytes: 256 * 1024 * 1024,
-            terse_mode: false,
+            terse_mode: true,
             subagent_terse_mode: false,
             shared_preamble_breakpoint: true,
             subagent_context_lift: true,
@@ -146,8 +165,10 @@ impl Default for AppConfig {
             allow_private_upstreams: false,
             allowed_upstream_hosts: Vec::new(),
             upstream_timeout_secs: 60,
-            persona_prompt: "[ReToken terse mode] Write prose replies tersely: answer first, then only the reasoning that matters. No greetings, filler, hedging, or recaps. Keep every fact, number, negation, warning, and caveat. Write code, commands, file contents, commit messages, and tool inputs normally, not tersely. If tool output was elided by ReToken, call the retrieval tool named in the marker instead of guessing.".to_string(),
-            elision_note: "Elements elided by ReToken. Original recoverable via retoken_retrieve tool.".to_string(),
+            persona_prompt: DEFAULT_PERSONA_PROMPT.to_string(),
+            elision_note:
+                "Elements elided by ReToken. Original recoverable via retoken_retrieve tool."
+                    .to_string(),
             anthropic_base_url: "https://api.anthropic.com".to_string(),
             openai_base_url: "https://api.openai.com".to_string(),
             gemini_base_url: "https://generativelanguage.googleapis.com".to_string(),
@@ -294,9 +315,10 @@ mod tests {
         assert_eq!(config.max_response_body_bytes, 10 * 1024 * 1024);
         assert_eq!(config.max_cache_bytes, 256 * 1024 * 1024);
         assert!(
-            !config.terse_mode,
-            "terse_mode must be false by default to preserve quality"
+            config.terse_mode,
+            "terse_mode is on by default (prose only; payload kept verbatim)"
         );
+        assert!(config.persona_prompt.starts_with(PERSONA_MARKER));
         assert!(
             config.compression_enabled,
             "compression_enabled is on by default (lossless without a retrieval tool)"
@@ -315,9 +337,10 @@ mod tests {
         );
         assert_eq!(config.max_cache_bytes, 256 * 1024 * 1024);
         assert!(
-            !config.terse_mode,
-            "terse_mode must be false by default to preserve quality"
+            config.terse_mode,
+            "terse_mode is on by default (prose only; payload kept verbatim)"
         );
+        assert!(config.persona_prompt.starts_with(PERSONA_MARKER));
         assert!(
             config.compression_enabled,
             "compression_enabled is on by default (lossless without a retrieval tool)"

@@ -173,6 +173,21 @@ pub async fn run_stats() -> anyhow::Result<()> {
     }
 
     println!();
+    let exec = crate::savings::totals();
+    println!("Command Output Trimmed by `retoken exec` (hooks, desktop app, Antigravity):");
+    if exec.runs == 0 {
+        println!("  No shortened runs yet. `retoken hook install` turns this on for Claude Code.");
+    } else {
+        println!("  Shortened Runs: {}", exec.runs);
+        println!(
+            "  Bytes Kept Out of Context: {:.2} KB of {:.2} KB (~{} tokens)",
+            exec.saved_bytes() as f64 / 1024.0,
+            exec.original_bytes as f64 / 1024.0,
+            exec.saved_bytes() / 4
+        );
+    }
+
+    println!();
     println!("Use `retoken doctor` to diagnose network and upstream service reachability.");
     Ok(())
 }

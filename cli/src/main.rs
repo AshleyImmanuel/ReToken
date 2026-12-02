@@ -5,8 +5,10 @@ pub mod analyze;
 pub mod cache_cmd;
 pub mod doctor;
 pub mod exec;
+pub mod hook;
 pub mod init;
 pub mod mcp;
+pub mod savings;
 pub mod stats;
 pub mod update;
 pub mod wrap;
@@ -64,6 +66,13 @@ pub enum Commands {
     },
     /// Serve the `retoken_retrieve` tool over MCP (stdio) so agents can recover elided output
     Mcp,
+    /// Claude Code hooks for sessions the proxy cannot reach, such as the Claude desktop app:
+    /// noisy commands (tests, builds) run through `retoken exec`, and replies use terse mode.
+    /// `install [--no-terse]`, `uninstall`
+    Hook {
+        #[command(subcommand)]
+        action: HookAction,
+    },
     /// Install the latest release over this binary and restart the running proxy onto it.
     /// The proxy also does this by itself once a day (RETOKEN_AUTO_UPDATE=install|notify|off)
     Update {
@@ -79,6 +88,27 @@ pub enum Commands {
         /// Reinstall even if already on the latest release
         #[arg(long)]
         force: bool,
+    },
+}
+
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum HookAction {
+    /// Add the hooks to ~/.claude/settings.json (all Claude Code sessions, desktop app included)
+    Install {
+        /// Leave out the SessionStart hook that starts every session in ReToken's terse mode
+        #[arg(long)]
+        no_terse: bool,
+    },
+    /// Remove the hooks from ~/.claude/settings.json
+    Uninstall,
+    /// Run as Claude Code's PreToolUse hook for Bash and PowerShell (reads the call on stdin)
+    #[command(hide = true, alias = "claude-bash")]
+    ClaudeTool,
+    /// Run as Claude Code's SessionStart hook (prints the terse-mode persona with --terse)
+    #[command(hide = true)]
+    ClaudeSession {
+        #[arg(long)]
+        terse: bool,
     },
 }
 
@@ -102,7 +132,14 @@ async fn main() -> anyhow::Result<()> {
 
     // MCP speaks JSON-RPC on stdout, and exec's stdout is the command's output: log lines
     // there would corrupt both.
-    if !matches!(command, Commands::Mcp | Commands::Exec { .. }) {
+    if !matches!(
+        command,
+        Commands::Mcp
+            | Commands::Exec { .. }
+            | Commands::Hook {
+                action: HookAction::ClaudeTool | HookAction::ClaudeSession { .. }
+            }
+    ) {
         telemetry::init_tracing();
     }
 
@@ -137,6 +174,12 @@ async fn main() -> anyhow::Result<()> {
         Commands::Mcp => {
             mcp::run_mcp()?;
         }
+        Commands::Hook { action } => match action {
+            HookAction::Install { no_terse } => hook::install(!no_terse)?,
+            HookAction::Uninstall => hook::uninstall()?,
+            HookAction::ClaudeTool => hook::run_claude_tool_hook()?,
+            HookAction::ClaudeSession { terse } => hook::run_claude_session_hook(terse)?,
+        },
         Commands::Update {
             check,
             from,
