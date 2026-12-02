@@ -15,13 +15,16 @@ use serde_json::{json, Value};
 /// tail is billed as plain input (1x).
 ///
 /// Existing client breakpoints are respected: nothing is added beyond Anthropic's limit of 4,
-/// a message that already carries a breakpoint is left alone, and new markers copy the
-/// client's TTL (Anthropic rejects a shorter-TTL breakpoint before a longer one).
+/// a message that already carries a breakpoint is left alone, and new markers prefer the
+/// client's longest TTL but are fitted to their position (see [`fit_marker`]).
 ///
 /// In Anthropic's API, `cache_control` MUST be placed on a content block (inside `system` or inside
 /// a `messages` content array), NEVER directly as a root attribute of a message object.
 pub fn inject_cache_breakpoint(request_body: &mut Value, tail_volatile: bool) {
-    let marker = client_marker(request_body).unwrap_or_else(|| json!({"type": "ephemeral"}));
+    // Read before the tail is stripped: the client's tail marker still says which TTL it wants.
+    let prefer_one_hour = markers_in_order(request_body)
+        .iter()
+        .any(|(_, one_hour)| *one_hour);
     if tail_volatile {
         strip_fresh_tail_breakpoints(request_body);
     }
@@ -29,65 +32,86 @@ pub fn inject_cache_breakpoint(request_body: &mut Value, tail_volatile: bool) {
         MAX_ANTHROPIC_CACHE_BREAKPOINTS.saturating_sub(count_cache_breakpoints(request_body));
 
     if budget > 0 {
-        let messages = request_body
-            .get_mut("messages")
-            .and_then(|m| m.as_array_mut());
-        let target = messages.and_then(|msgs| {
-            if tail_volatile {
-                msgs.iter_mut()
-                    .rev()
-                    .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("assistant"))
-            } else {
-                msgs.last_mut()
-            }
-        });
-        if let Some(content) = target.and_then(|msg| msg.get_mut("content")) {
-            if mark_last_block(content, &marker) {
+        let target = request_body
+            .get("messages")
+            .and_then(|m| m.as_array())
+            .and_then(|msgs| {
+                if tail_volatile {
+                    msgs.iter()
+                        .rposition(|m| m.get("role").and_then(|r| r.as_str()) == Some("assistant"))
+                } else {
+                    msgs.len().checked_sub(1)
+                }
+            });
+        if let Some(i) = target {
+            if mark_last_block(request_body, Section::Messages, i, prefer_one_hour) {
                 budget -= 1;
             }
         }
     }
 
     if budget > 0 {
-        if let Some(system) = request_body.get_mut("system") {
-            mark_last_block(system, &marker);
-        }
+        mark_last_block(request_body, Section::System, 0, prefer_one_hour);
     }
 }
 
-/// A marker for new breakpoints that matches the client's TTL (preferring the longest it uses).
-/// Only `type` and `ttl` are copied: other fields such as `scope: "global"` are valid only on
-/// the block the client put them on, and Anthropic rejects them elsewhere.
-fn client_marker(request_body: &Value) -> Option<Value> {
-    let mut ttls: Vec<Option<String>> = Vec::new();
-    let mut collect = |v: Option<&Value>| {
-        for block in v.and_then(|v| v.as_array()).into_iter().flatten() {
+/// The parts of a request in the order Anthropic processes cache breakpoints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Section {
+    Tools,
+    System,
+    Messages,
+}
+
+/// Where a block sits in processing order: section, message index (0 outside `messages`),
+/// block index.
+type BlockPos = (Section, usize, usize);
+
+/// Every `cache_control` marker in processing order, with whether its TTL is 1h (anything
+/// else, including no `ttl`, is the 5m default).
+fn markers_in_order(request_body: &Value) -> Vec<(BlockPos, bool)> {
+    let mut out = Vec::new();
+    let mut collect = |section: Section, message: usize, v: Option<&Value>| {
+        for (i, block) in v.and_then(|v| v.as_array()).into_iter().flatten().enumerate() {
             if let Some(m) = block.get("cache_control") {
-                ttls.push(m.get("ttl").and_then(|t| t.as_str()).map(str::to_string));
+                let one_hour = m.get("ttl").and_then(|t| t.as_str()) == Some("1h");
+                out.push(((section, message, i), one_hour));
             }
         }
     };
-    collect(request_body.get("tools"));
-    collect(request_body.get("system"));
-    for msg in request_body
+    collect(Section::Tools, 0, request_body.get("tools"));
+    collect(Section::System, 0, request_body.get("system"));
+    for (i, msg) in request_body
         .get("messages")
         .and_then(|m| m.as_array())
         .into_iter()
         .flatten()
+        .enumerate()
     {
-        collect(msg.get("content"));
+        collect(Section::Messages, i, msg.get("content"));
     }
-    if ttls.is_empty() {
-        return None;
-    }
-    let ttl = ttls
-        .iter()
-        .flatten()
-        .find(|t| t.as_str() == "1h")
-        .or_else(|| ttls.iter().flatten().next());
-    Some(match ttl {
-        Some(ttl) => json!({"type": "ephemeral", "ttl": ttl}),
-        None => json!({"type": "ephemeral"}),
+    out
+}
+
+/// A marker for a new breakpoint at `pos`. Anthropic rejects a 1h breakpoint after a 5m one,
+/// so it is 1h when a 1h marker follows, 5m when a 5m marker precedes, and otherwise 1h only
+/// if `prefer_one_hour`. None when a 5m marker precedes and a 1h marker follows: no TTL fits.
+/// Only `type` and `ttl` are written: fields such as `scope: "global"` are valid only on the
+/// block the client put them on.
+fn fit_marker(request_body: &Value, pos: BlockPos, prefer_one_hour: bool) -> Option<Value> {
+    let markers = markers_in_order(request_body);
+    let short_before = markers.iter().any(|(p, one_hour)| *p < pos && !one_hour);
+    let long_after = markers.iter().any(|(p, one_hour)| *p > pos && *one_hour);
+    let one_hour = match (short_before, long_after) {
+        (true, true) => return None,
+        (true, false) => false,
+        (false, true) => true,
+        (false, false) => prefer_one_hour,
+    };
+    Some(if one_hour {
+        json!({"type": "ephemeral", "ttl": "1h"})
+    } else {
+        json!({"type": "ephemeral"})
     })
 }
 
@@ -112,39 +136,82 @@ fn strip_fresh_tail_breakpoints(request_body: &mut Value) {
     }
 }
 
-/// Puts `marker` on the last cacheable block of `content` (a string is converted to a text
-/// block). Returns true if a breakpoint was added. Content that already has one is left alone.
-fn mark_last_block(content: &mut Value, marker: &Value) -> bool {
+/// The `system` value, or the content of message `message`.
+fn section_content(request_body: &Value, section: Section, message: usize) -> Option<&Value> {
+    match section {
+        Section::System => request_body.get("system"),
+        Section::Messages => request_body.get("messages")?.get(message)?.get("content"),
+        Section::Tools => None,
+    }
+}
+
+fn section_content_mut(
+    request_body: &mut Value,
+    section: Section,
+    message: usize,
+) -> Option<&mut Value> {
+    match section {
+        Section::System => request_body.get_mut("system"),
+        Section::Messages => request_body
+            .get_mut("messages")?
+            .get_mut(message)?
+            .get_mut("content"),
+        Section::Tools => None,
+    }
+}
+
+/// Index of the block that would take a new breakpoint: the last cacheable block (a non-empty
+/// string counts as block 0). None if the content already has a breakpoint or has no such block.
+fn breakpoint_slot(content: &Value) -> Option<usize> {
     match content {
-        Value::String(text) if !text.is_empty() => {
-            *content = json!([
-                {"type": "text", "text": std::mem::take(text), "cache_control": marker}
-            ]);
-            true
-        }
+        Value::String(text) if !text.is_empty() => Some(0),
         Value::Array(blocks) => {
             if blocks.iter().any(|b| b.get("cache_control").is_some()) {
-                return false;
+                return None;
             }
             // Thinking blocks and empty text blocks cannot carry cache_control.
-            let target = blocks.iter_mut().rev().find(|b| {
+            blocks.iter().rposition(|b| {
                 let kind = b.get("type").and_then(|t| t.as_str()).unwrap_or("");
                 let empty_text = kind == "text"
                     && b.get("text")
                         .and_then(|t| t.as_str())
                         .unwrap_or("")
                         .is_empty();
-                !matches!(kind, "thinking" | "redacted_thinking") && !empty_text
-            });
-            match target.and_then(|b| b.as_object_mut()) {
-                Some(block) => {
-                    block.insert("cache_control".to_string(), marker.clone());
-                    true
-                }
-                None => false,
-            }
+                b.is_object() && !matches!(kind, "thinking" | "redacted_thinking") && !empty_text
+            })
         }
-        _ => false,
+        _ => None,
+    }
+}
+
+/// Puts a breakpoint, with a TTL fitted to its position, on the last cacheable block of the
+/// `system` value or of message `message` (a string is converted to a text block). Returns
+/// true if one was added; content that already has one, or where no TTL fits, is left alone.
+fn mark_last_block(
+    request_body: &mut Value,
+    section: Section,
+    message: usize,
+    prefer_one_hour: bool,
+) -> bool {
+    let Some(slot) = section_content(request_body, section, message).and_then(breakpoint_slot)
+    else {
+        return false;
+    };
+    let Some(marker) = fit_marker(request_body, (section, message, slot), prefer_one_hour) else {
+        return false;
+    };
+    let Some(content) = section_content_mut(request_body, section, message) else {
+        return false;
+    };
+    if let Value::String(text) = content {
+        *content = json!([{"type": "text", "text": std::mem::take(text)}]);
+    }
+    match content.get_mut(slot).and_then(|b| b.as_object_mut()) {
+        Some(block) => {
+            block.insert("cache_control".to_string(), marker);
+            true
+        }
+        None => false,
     }
 }
 
@@ -165,83 +232,57 @@ pub fn inject_shared_preamble_breakpoint(request_body: &mut Value) -> bool {
     if !is_first_turn || count_cache_breakpoints(request_body) >= MAX_ANTHROPIC_CACHE_BREAKPOINTS {
         return false;
     }
-    let marker = message_marker(request_body);
     let Some(blocks) = request_body
-        .get_mut("messages")
-        .and_then(|m| m.as_array_mut())
-        .and_then(|msgs| msgs.first_mut())
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .and_then(|msgs| msgs.first())
         .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
-        .and_then(|m| m.get_mut("content"))
-        .and_then(|c| c.as_array_mut())
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_array())
     else {
         return false;
     };
-    let is_reminder = |b: &Value| {
-        b.get("type").and_then(|t| t.as_str()) == Some("text")
-            && b.get("text")
-                .and_then(|t| t.as_str())
-                .is_some_and(|t| t.trim_start().starts_with("<system-reminder>"))
-    };
-    let run = blocks.iter().take_while(|b| is_reminder(b)).count();
+    let run = blocks.iter().take_while(|b| is_system_reminder(b)).count();
     if run == 0
         || run == blocks.len()
+        || !blocks[run - 1].is_object()
         || blocks[..run]
             .iter()
             .any(|b| b.get("cache_control").is_some())
     {
         return false;
     }
-    match blocks[run - 1].as_object_mut() {
-        Some(block) => {
-            block.insert("cache_control".to_string(), marker);
-            true
-        }
-        None => false,
-    }
+    let prefer_one_hour = prefers_one_hour_for_message_slot(request_body);
+    let Some(marker) = fit_marker(request_body, (Section::Messages, 0, run - 1), prefer_one_hour)
+    else {
+        return false;
+    };
+    request_body["messages"][0]["content"][run - 1]["cache_control"] = marker;
+    true
 }
 
-/// A marker for a new breakpoint early in `messages`: it must not be shorter-lived than any
-/// marker after it, so it takes the longest TTL used on message blocks (else the system's).
-fn message_marker(request_body: &Value) -> Value {
-    let mut one_hour = false;
-    let mut saw_message_marker = false;
-    for msg in request_body
-        .get("messages")
-        .and_then(|m| m.as_array())
-        .into_iter()
-        .flatten()
-    {
-        for block in msg
-            .get("content")
-            .and_then(|c| c.as_array())
-            .into_iter()
-            .flatten()
-        {
-            if let Some(m) = block.get("cache_control") {
-                saw_message_marker = true;
-                one_hour |= m.get("ttl").and_then(|t| t.as_str()) == Some("1h");
-            }
-        }
-    }
-    if !saw_message_marker {
-        // Then the nearest marker before it is the last one in `system` (or `tools`); TTLs
-        // may only shrink along the prompt, so copy that one.
-        let last_ttl = ["system", "tools"].iter().find_map(|key| {
-            request_body
-                .get(*key)
-                .and_then(|v| v.as_array())
-                .and_then(|blocks| blocks.iter().rev().find_map(|b| b.get("cache_control")))
-                .map(|m| m.get("ttl").and_then(|t| t.as_str()).map(str::to_string))
-        });
-        return match last_ttl.flatten() {
-            Some(ttl) => json!({"type": "ephemeral", "ttl": ttl}),
-            None => json!({"type": "ephemeral"}),
-        };
-    }
-    if one_hour {
-        json!({"type": "ephemeral", "ttl": "1h"})
+fn is_system_reminder(block: &Value) -> bool {
+    block.get("type").and_then(|t| t.as_str()) == Some("text")
+        && block
+            .get("text")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| t.trim_start().starts_with("<system-reminder>"))
+}
+
+/// The preferred TTL for a new breakpoint early in `messages`: the longest TTL used on message
+/// blocks, else the nearest marker before it (the last in `system`, else `tools`).
+/// [`fit_marker`] then makes it valid for its position.
+fn prefers_one_hour_for_message_slot(request_body: &Value) -> bool {
+    let markers = markers_in_order(request_body);
+    let in_messages: Vec<bool> = markers
+        .iter()
+        .filter(|((section, _, _), _)| *section == Section::Messages)
+        .map(|(_, one_hour)| *one_hour)
+        .collect();
+    if in_messages.is_empty() {
+        markers.last().is_some_and(|(_, one_hour)| *one_hour)
     } else {
-        json!({"type": "ephemeral"})
+        in_messages.contains(&true)
     }
 }
 
@@ -457,6 +498,93 @@ mod tests {
             "same TTL"
         );
         assert_eq!(count_cache_breakpoints(&body), 2);
+    }
+
+    #[test]
+    fn test_new_breakpoint_never_puts_1h_after_5m() {
+        // Seen live: 1h on system, a client 5m marker on messages[0], volatile tail. Copying
+        // the longest client TTL put 1h on messages[1] after the 5m one: a 400 from Anthropic.
+        let hour = json!({"type": "ephemeral", "ttl": "1h"});
+        let five = json!({"type": "ephemeral", "ttl": "5m"});
+        let mut body = json!({
+            "system": [{"type": "text", "text": "sys", "cache_control": hour}],
+            "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "q", "cache_control": five}]},
+                {"role": "assistant", "content": [
+                    {"type": "text", "text": "reading"},
+                    {"type": "tool_use", "id": "t1", "name": "Read", "input": {}}
+                ]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "t1", "content": "full file",
+                     "cache_control": hour}
+                ]}
+            ]
+        });
+        inject_cache_breakpoint(&mut body, true);
+        let added = &body["messages"][1]["content"][1]["cache_control"];
+        assert_eq!(*added, json!({"type": "ephemeral"}), "5m after a 5m marker");
+        assert_ttl_order_valid(&body);
+    }
+
+    #[test]
+    fn test_new_breakpoint_skipped_when_no_ttl_fits() {
+        // A 5m marker before the slot and a 1h marker after it: neither TTL is valid there.
+        let hour = json!({"type": "ephemeral", "ttl": "1h"});
+        let mut body = json!({
+            "system": [
+                {"type": "text", "text": "a", "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": "b"}
+            ],
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "q", "cache_control": hour}
+            ]}]
+        });
+        let before = body.clone();
+        inject_cache_breakpoint(&mut body, false);
+        assert_eq!(body, before);
+    }
+
+    #[test]
+    fn test_system_breakpoint_takes_1h_before_a_later_1h() {
+        // The client caches only the tail, with 1h: a 5m system marker before it is a 400.
+        let hour = json!({"type": "ephemeral", "ttl": "1h"});
+        let mut body = json!({
+            "system": "sys",
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "q", "cache_control": hour}
+            ]}]
+        });
+        inject_cache_breakpoint(&mut body, false);
+        assert_eq!(body["system"][0]["cache_control"], hour);
+        assert_ttl_order_valid(&body);
+    }
+
+    #[test]
+    fn test_shared_preamble_breakpoint_respects_earlier_5m() {
+        let mut body = json!({
+            "system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}],
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "<system-reminder>x</system-reminder>"},
+                {"type": "text", "text": "task",
+                 "cache_control": {"type": "ephemeral", "ttl": "1h"}}
+            ]}]
+        });
+        // 5m on system, 1h after the slot: nothing fits, so nothing is added.
+        let before = body.clone();
+        assert!(!inject_shared_preamble_breakpoint(&mut body));
+        assert_eq!(body, before);
+    }
+
+    /// Anthropic's rule: walking tools, system, messages, no 1h marker follows a 5m one.
+    fn assert_ttl_order_valid(body: &Value) {
+        let markers = markers_in_order(body);
+        let first_short = markers.iter().position(|(_, one_hour)| !one_hour);
+        if let Some(i) = first_short {
+            assert!(
+                markers[i..].iter().all(|(_, one_hour)| !one_hour),
+                "1h after 5m: {body}"
+            );
+        }
     }
 
     #[test]
