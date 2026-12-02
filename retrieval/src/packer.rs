@@ -72,7 +72,12 @@ type BlockPos = (Section, usize, usize);
 fn markers_in_order(request_body: &Value) -> Vec<(BlockPos, bool)> {
     let mut out = Vec::new();
     let mut collect = |section: Section, message: usize, v: Option<&Value>| {
-        for (i, block) in v.and_then(|v| v.as_array()).into_iter().flatten().enumerate() {
+        for (i, block) in v
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             if let Some(m) = block.get("cache_control") {
                 let one_hour = m.get("ttl").and_then(|t| t.as_str()) == Some("1h");
                 out.push(((section, message, i), one_hour));
@@ -253,8 +258,11 @@ pub fn inject_shared_preamble_breakpoint(request_body: &mut Value) -> bool {
         return false;
     }
     let prefer_one_hour = prefers_one_hour_for_message_slot(request_body);
-    let Some(marker) = fit_marker(request_body, (Section::Messages, 0, run - 1), prefer_one_hour)
-    else {
+    let Some(marker) = fit_marker(
+        request_body,
+        (Section::Messages, 0, run - 1),
+        prefer_one_hour,
+    ) else {
         return false;
     };
     request_body["messages"][0]["content"][run - 1]["cache_control"] = marker;
