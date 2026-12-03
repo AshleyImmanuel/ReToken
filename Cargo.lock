@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "analyzers"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "ignore",
  "regex",
@@ -302,7 +302,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "cli"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "analyzers",
  "anyhow",
@@ -326,7 +326,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "compressors"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "hex",
  "regex",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "gateway"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "analyzers",
  "anyhow",
@@ -1335,7 +1335,7 @@ dependencies = [
 
 [[package]]
 name = "retoken_core"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1351,7 +1351,7 @@ dependencies = [
 
 [[package]]
 name = "retoken_mcp"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "anyhow",
  "reqwest",
@@ -1363,7 +1363,7 @@ dependencies = [
 
 [[package]]
 name = "retrieval"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "analyzers",
  "serde_json",
@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "scheduler"
-version = "1.3.1"
+version = "1.3.2"
 dependencies = [
  "retoken_core",
  "tokio",
