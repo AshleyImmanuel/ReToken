@@ -16,6 +16,9 @@ const PROXY_BASE_URL_VARS: &[&str] = &[
 /// append `/v1beta/...` themselves, so it gets the proxy root without `/v1`.
 const GEMINI_BASE_URL_VAR: &str = "GOOGLE_GEMINI_BASE_URL";
 
+/// How long `wrap` waits for a proxy it started to bind before giving up.
+const WRAP_READY_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Gemini clients are redirected only when they use an API key. Google sign-in (Code Assist)
 /// traffic is a different API that the proxy rejects, and Google's terms reportedly forbid
 /// routing that sign-in through third-party tools.
@@ -29,49 +32,15 @@ pub async fn run_wrap(inject: Vec<String>, command: Vec<String>) -> anyhow::Resu
     }
 
     let config = AppConfig::load()?;
-    let proxy_addr = format!("127.0.0.1:{}", config.port);
     let proxy_url = format!("http://127.0.0.1:{}/v1", config.port);
 
-    if std::net::TcpStream::connect(&proxy_addr).is_err() {
-        tracing::info!(
-            "Gateway not running on {}. Spawning background proxy...",
-            proxy_addr
-        );
-        let current_exe =
-            std::env::current_exe().context("Failed to determine current executable path")?;
-        let mut daemon_cmd = std::process::Command::new(current_exe);
-        daemon_cmd
-            .arg("run")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            daemon_cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
-
-        #[allow(clippy::zombie_processes)]
-        let _ = daemon_cmd.spawn().with_context(|| {
-            format!("Failed to spawn background proxy daemon on {}", proxy_addr)
-        })?;
-
-        // Wait for proxy to bind and verify readiness
-        let mut ready = false;
-        for _ in 0..30 {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            if std::net::TcpStream::connect(&proxy_addr).is_ok() {
-                ready = true;
-                break;
-            }
-        }
-
-        if !ready {
-            anyhow::bail!(
-                "Background proxy failed to start and bind on {} within 3 seconds. Check logs or start the gateway manually with `retoken run`.",
-                proxy_addr
-            );
-        }
+    let port = config.port;
+    let started =
+        tokio::task::spawn_blocking(move || crate::daemon::ensure_running(port, WRAP_READY_WITHIN))
+            .await
+            .context("the proxy start-up check stopped unexpectedly")??;
+    if started == crate::daemon::DaemonStart::Started {
+        tracing::info!("Started the background proxy on 127.0.0.1:{}", port);
     }
 
     tracing::info!("Wrapping command: {:?}", command);

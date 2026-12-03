@@ -426,6 +426,8 @@ pub fn spawn_detached(
         cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
     } else {
         cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        keep_std_handles_from_children();
     }
     for (key, value) in env {
         cmd.env(key, value);
@@ -454,6 +456,40 @@ pub fn spawn_detached(
     }
     cmd.spawn()
         .with_context(|| format!("could not start {}", exe.display()))
+}
+
+/// Marks this process's stdin, stdout and stderr handles as not inheritable.
+///
+/// Windows hands every inheritable handle to a child process, not only the three it is given:
+/// a detached proxy started by a program whose output is a pipe (Claude Code running the
+/// `SessionStart` hook, or `retoken update` in an agent's shell) would otherwise hold that
+/// pipe open for as long as it runs, and the reader would wait for an end of output that
+/// never comes. Children that should share these handles still get them: `Stdio::inherit`
+/// passes an inheritable duplicate.
+#[cfg(windows)]
+fn keep_std_handles_from_children() {
+    use std::os::windows::io::AsRawHandle;
+
+    const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+    }
+
+    let handles = [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ];
+    for handle in handles {
+        if !handle.is_null() {
+            // SAFETY: the handle is this process's own standard handle (or a value Windows
+            // rejects without side effects); only its inherit flag changes.
+            unsafe {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
 }
 
 /// Update bookkeeping kept in `<data dir>/update-state.json`.

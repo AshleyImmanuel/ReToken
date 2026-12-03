@@ -3,6 +3,7 @@ use retoken_core::telemetry;
 
 pub mod analyze;
 pub mod cache_cmd;
+pub mod daemon;
 pub mod doctor;
 pub mod exec;
 pub mod hook;

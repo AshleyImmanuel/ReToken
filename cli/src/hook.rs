@@ -10,19 +10,24 @@
 //!   command with the same exit code, whose long output keeps its errors, failures and
 //!   summaries and is saved in full for the `retoken_retrieve` tool. Anything else passes
 //!   through untouched.
-//! - `SessionStart` (`retoken hook claude-session --terse`), unless `install --no-terse`: adds
-//!   the terse-mode persona to the session context, so replies are shorter. In sessions that
-//!   also go through the proxy, the proxy sees it there and does not add its own copy.
+//! - `SessionStart` (`retoken hook claude-session --terse`): starts the proxy in the background
+//!   if nothing listens on its port, because a session whose base URL is the proxy fails
+//!   outright while it is down. Unless `install --no-terse`, it also adds the terse-mode
+//!   persona to the session context, so replies are shorter. In sessions that also go
+//!   through the proxy, the proxy sees it there and does not add its own copy.
 //!
 //! Any error in a hook leaves the session as it was: the hooks never block a tool call.
 
 use std::io::Read;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use compressors::tool_output::is_wrappable_noisy_command;
 use retoken_core::config::{AppConfig, PERSONA_MARKER};
 use serde_json::{json, Value};
+
+use crate::daemon;
 
 /// Every hook command this module manages contains this, which is how install and uninstall
 /// recognise their own entries (including those of older versions, `hook claude-bash`).
@@ -33,6 +38,9 @@ const SESSION_HOOK_ARGS: &str = "hook claude-session --terse";
 const TOOL_MATCHER: &str = "Bash|PowerShell";
 /// The hook events this module writes to.
 const EVENTS: [&str; 2] = ["PreToolUse", "SessionStart"];
+/// How long the `SessionStart` hook waits for a proxy it started to bind; well inside the
+/// hook's 10-second timeout.
+const SESSION_READY_WITHIN: Duration = Duration::from_secs(3);
 
 /// Reads a `PreToolUse` event on stdin and prints the hook output (or nothing).
 pub fn run_claude_tool_hook() -> Result<()> {
@@ -46,12 +54,16 @@ pub fn run_claude_tool_hook() -> Result<()> {
     Ok(())
 }
 
-/// Prints the `SessionStart` hook output: the terse-mode persona as extra session context.
-/// `RETOKEN_TERSE_MODE=false` (or `terse_mode: false` in a config file) turns it off, as it
-/// does for the proxy.
+/// Starts the proxy if it is down, then prints the `SessionStart` hook output: the terse-mode
+/// persona as extra session context. `RETOKEN_TERSE_MODE=false` (or `terse_mode: false` in a
+/// config file) turns the persona off, as it does for the proxy.
 pub fn run_claude_session_hook(terse: bool) -> Result<()> {
     let _ = read_stdin(); // the event itself is not needed; drain it so the pipe closes cleanly
     let config = AppConfig::load().unwrap_or_default();
+    if let Err(e) = daemon::ensure_running(config.port, SESSION_READY_WITHIN) {
+        // Never block the session: it then reports the connection error itself.
+        eprintln!("retoken: {e:#}");
+    }
     if terse && config.terse_mode {
         println!("{}", session_output(&marked(&config.persona_prompt)));
     }
