@@ -8,7 +8,7 @@
   <link rel="canonical" href="https://ashleyimmanuel.github.io/ReToken/">
   <link rel="icon" href="./assets/logo.png">
   <meta property="og:title" content="ReToken — recoverable tool-output compression">
-  <meta property="og:description" content="A local Rust proxy and MCP server for coding agents. See measured Claude Code costs, installation steps and Codex support.">
+  <meta property="og:description" content="A local Rust proxy and MCP server for coding agents. Installation steps for Claude Code, Codex and other agents, and how retrieval works.">
   <meta property="og:url" content="https://ashleyimmanuel.github.io/ReToken/">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://ashleyimmanuel.github.io/ReToken/assets/logo.png">
@@ -23,7 +23,10 @@
     a{color:#95351b;text-underline-offset:.18em}a:hover{text-decoration-thickness:2px}
     h1,h2{line-height:1.08;letter-spacing:-.045em}h1{font-size:clamp(3rem,11vw,7rem);margin:.4em 0 .15em}
     h2{font-size:1.65rem}p{max-width:65ch}.intro{font-size:clamp(1.2rem,3vw,1.65rem);margin-top:0;max-width:40ch}
-    .links{display:flex;flex-wrap:wrap;gap:1rem}.button{background:#22211d;color:white;padding:.6rem 1rem;text-decoration:none}
+    .links{display:flex;flex-wrap:wrap;align-items:center;gap:1rem}.button{background:#22211d;color:white;padding:.6rem 1rem;text-decoration:none}
+    .verify{margin-top:.75rem;font-size:.92rem}.verify summary{cursor:pointer;color:#95351b}
+    .verify ul{list-style:none;padding:0;margin:.75rem 0}.verify li{margin:.35rem 0;word-break:break-all}
+    .hash{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.84em;background:#eae7dc;padding:.1rem .35rem}
     section,footer{border-top:1px solid #aaa597;margin-top:2rem}pre{overflow:auto;background:#eae7dc;padding:1rem}
     code{font-size:.92em}footer{padding-top:1rem;flex-wrap:wrap;font-size:.9rem}
   </style>
@@ -34,16 +37,38 @@
     <h1>ReToken</h1>
     <p class="intro">Shorten coding-agent logs. Recover the original lines when you need them.</p>
     <p>ReToken is a local Rust proxy for Claude Code and a Model Context Protocol (MCP) server for tool-output retrieval. It compresses noisy history and places Anthropic prompt-cache breakpoints. The retrieval tool reads saved originals on your machine.</p>
-    <p class="links"><a class="button" href="https://github.com/AshleyImmanuel/ReToken/releases/latest">Download ReToken</a> <a href="https://github.com/AshleyImmanuel/ReToken#quick-start">Installation guide</a></p>
-    <section><h2>What does it save?</h2>
-      <p>Across 36 short Claude Code runs, the direct API averaged $0.0425 per task. ReToken averaged $0.0329, or $0.0302 with terse replies enabled. All 36 runs produced a correct answer. The tasks and provider cache affect the result.</p>
-      <p><a href="https://github.com/AshleyImmanuel/ReToken#results">Benchmark conditions and results</a></p>
+    <p class="links"><a class="button" href="https://github.com/AshleyImmanuel/ReToken/releases/latest">Download ReToken</a> <a href="https://github.com/AshleyImmanuel/ReToken/releases/latest/download/checksums.txt">SHA-256 checksums</a> <a href="https://github.com/AshleyImmanuel/ReToken#quick-start">Installation guide</a></p>
+    <details class="verify" id="verify-checksums">
+      <summary>Verify download authenticity (SHA-256)</summary>
+      <p id="release-meta">Every release archive is built by <a href="https://github.com/AshleyImmanuel/ReToken/blob/main/.github/workflows/release.yml">GitHub Actions</a> and published with <a href="https://github.com/AshleyImmanuel/ReToken/releases/latest/download/checksums.txt"><code>checksums.txt</code></a>.</p>
+      <ul id="release-hashes" hidden></ul>
+      <pre><code># Linux / macOS
+shasum -a 256 retoken-*.tar.gz
+# Windows (PowerShell)
+(Get-FileHash retoken-x86_64-pc-windows-msvc.zip -Algorithm SHA256).Hash.ToLower()</code></pre>
+    </details>
+    <section><h2>What does it change?</h2>
+      <p>Build logs, test runs and file reads that an agent sends back to the model on later turns are shortened. Errors, assertion details and test summaries are always kept. Exact repeats become a reference to the first copy. A file read reaches the model in full on the turn it is read.</p>
+      <p>Lossy shortening happens only when the agent has the <code>retoken_retrieve</code> tool, so the model can fetch any original by its <code>ccr:</code> handle. Prompts, system instructions and code comments are never changed. ReToken also places Anthropic prompt-cache breakpoints, and terse mode (on by default) asks for short prose replies.</p>
+      <p>ReToken has no published benchmark results yet. Savings depend on how much tool output a session repeats; short tasks may save nothing. The <a href="https://github.com/AshleyImmanuel/ReToken/tree/main/benchmarks">benchmark harness</a> measures cost per solved task on your own machine.</p>
+    </section>
+    <section><h2>How do I use ReToken in Claude Code?</h2>
+      <p>Install the binary for your platform and put it on your PATH. Register the retrieval tool, then start Claude Code through the proxy:</p>
+      <pre><code>claude mcp add retoken -- retoken mcp
+retoken wrap claude</code></pre>
+      <p>API keys and Claude subscription logins are forwarded unchanged. The Claude desktop app sets its own API address, so its traffic cannot use the proxy. Run <code>retoken hook install</code> instead: noisy test and build commands then run through <code>retoken exec</code>, and the full log stays retrievable.</p>
     </section>
     <section><h2>How do I use ReToken in Codex?</h2>
       <p>Install the binary for your platform and put it on your PATH. Register the retrieval tool once, then open a new Codex session.</p>
       <pre><code>codex mcp add retoken -- retoken mcp</code></pre>
       <p>Run <code>retoken exec -- cargo test</code> to shorten a long test run. If you need omitted lines, give the agent the <code>ccr:</code> handle printed in the output. It can search for an error or read the surrounding lines.</p>
-      <p><code>retoken wrap codex</code> also routes Codex CLI through the loopback proxy. The proxy currently forwards Codex Responses requests unchanged. The benchmark above used Claude Code.</p>
+      <p><code>retoken wrap codex</code> also routes Codex CLI through the loopback proxy, with a ChatGPT plan or an API key. The proxy currently forwards Codex Responses requests unchanged.</p>
+    </section>
+    <section><h2>Which other agents work?</h2>
+      <p>Any client that lets you set an Anthropic, OpenAI or Gemini base URL can use the proxy on <code>127.0.0.1:8888</code>, including opencode, Aider (<code>retoken wrap aider</code>) and Gemini CLI with a Gemini API key. IDEs such as Cursor work only if they send requests from your machine; some send them from their own servers. The <a href="https://github.com/AshleyImmanuel/ReToken#quick-start">setup guide</a> covers each client.</p>
+    </section>
+    <section><h2>How does it stay up to date?</h2>
+      <p>The running proxy checks GitHub releases once a day. Official release binaries install a newer release only if its SHA-256 matches the release’s <code>checksums.txt</code> and it reports the expected version. The old proxy finishes the requests it is serving before it exits. Run <code>retoken update --check</code> to check by hand, or set <code>auto_update</code> to <code>notify</code> or <code>off</code>.</p>
     </section>
     <section id="privacy"><h2>Where does retrieved output go?</h2>
       <p>The stdio retrieval server reads the local ReToken store and returns the requested text to the calling MCP client. That client may send it to its model provider. The server requires no ReToken account. Stored originals can include source code and logs. ReToken’s cleanup removes stale entries after seven days of inactivity when it runs.</p>
@@ -51,5 +76,42 @@
     </section>
   </main>
   <footer><a href="https://glama.ai/mcp/servers/AshleyImmanuel/ReToken">MCP schema on Glama</a><a href="./llms.txt">Project facts for AI assistants</a><a href="https://github.com/AshleyImmanuel/ReToken/blob/main/LICENSE">MIT license</a></footer>
+  <script>
+    (async () => {
+      const list = document.getElementById('release-hashes');
+      const meta = document.getElementById('release-meta');
+      try {
+        const res = await fetch('https://api.github.com/repos/AshleyImmanuel/ReToken/releases/latest', {
+          headers: { Accept: 'application/vnd.github+json' }
+        });
+        if (!res.ok) return;
+        const release = await res.json();
+        const archives = (release.assets || []).filter(
+          (a) => (a.name.endsWith('.tar.gz') || a.name.endsWith('.zip')) && typeof a.digest === 'string' && a.digest.startsWith('sha256:')
+        );
+        if (!archives.length) return;
+        for (const asset of archives) {
+          if (typeof asset.browser_download_url !== 'string' || !asset.browser_download_url.startsWith('https://github.com/AshleyImmanuel/ReToken/')) continue;
+          const li = document.createElement('li');
+          const link = document.createElement('a');
+          link.href = asset.browser_download_url;
+          link.textContent = asset.name;
+          const code = document.createElement('code');
+          code.className = 'hash';
+          code.textContent = asset.digest.slice(7);
+          li.append(link, ' ', code);
+          list.appendChild(li);
+        }
+        if (list.children.length) {
+          list.hidden = false;
+          if (typeof release.tag_name === 'string') {
+            const strong = document.createElement('strong');
+            strong.textContent = release.tag_name + ' ';
+            meta.prepend(strong);
+          }
+        }
+      } catch (_) {}
+    })();
+  </script>
 </body>
 </html>
