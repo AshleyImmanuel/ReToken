@@ -129,6 +129,23 @@ mod tests {
     }
 
     #[test]
+    fn keeps_nonstandard_status_without_promoting_id_digit_width() {
+        let mut arr: Vec<Value> = (0..160)
+            .map(|id| json!({"id": id, "status": "complete", "message": "ordinary"}))
+            .collect();
+        // Same-width status; cannot be detected by the record-length feature.
+        let rare = json!({"id": 80, "status": "deferred", "message": "ordinary"});
+        arr[80] = rare.clone();
+        let result = compress_json_heuristic(&Value::Array(arr));
+        let records = result.as_array().unwrap();
+        assert!(records.contains(&rare));
+        assert!(
+            records.len() < 15,
+            "routine ID-width changes must not keep rows: {records:?}"
+        );
+    }
+
+    #[test]
     fn error_subtrees_preserved() {
         let input = json!({
             "data": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],

@@ -53,12 +53,16 @@ pub fn detect_anomalies(arr: &[Value], docs: &[String], z_threshold: f64) -> Vec
         }
     }
 
-    // Also use element serialized length as a numeric feature
+    // When top-level integer IDs are strictly consecutive, crossing from 99 to 100
+    // changes serialized length without changing the record's information. Remove only
+    // this known width variation; keep the normal numeric and length checks otherwise.
+    let sequential_id_widths = consecutive_id_widths(arr);
     for (i, doc) in docs.iter().enumerate() {
+        let id_width = sequential_id_widths.as_ref().map_or(0, |widths| widths[i]);
         fields_by_path
             .entry("__len__".to_string())
             .or_default()
-            .push((i, doc.len() as f64));
+            .push((i, doc.len().saturating_sub(id_width) as f64));
     }
 
     let mut anomalous = std::collections::HashSet::new();
@@ -96,4 +100,21 @@ pub fn detect_anomalies(arr: &[Value], docs: &[String], z_threshold: f64) -> Vec
     let mut result: Vec<usize> = anomalous.into_iter().collect();
     result.sort_unstable();
     result
+}
+
+fn consecutive_id_widths(records: &[Value]) -> Option<Vec<usize>> {
+    let mut widths = Vec::with_capacity(records.len());
+    let mut previous: Option<i64> = None;
+    for record in records {
+        let number = record.get("id")?.as_number()?;
+        let id = number.as_i64()?;
+        if previous.is_some_and(|last| last.checked_add(1) != Some(id)) {
+            return None;
+        }
+        // serde_json preserves arbitrary precision number spelling. Count the actual
+        // serialized width, rather than reformatting the parsed i64.
+        widths.push(number.to_string().len());
+        previous = Some(id);
+    }
+    Some(widths)
 }

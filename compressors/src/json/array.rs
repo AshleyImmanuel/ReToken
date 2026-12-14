@@ -37,6 +37,13 @@ pub fn select_array(arr: &[Value], config: &JsonCompressorConfig, collapsed: &mu
         }
     }
 
+    // Preserve minority outcomes when a batch has a dominant status. A novel status
+    // such as "throttled" may carry the only diagnostic signal and is not a known
+    // error keyword. Never trim such records solely because their byte length is normal.
+    for key in ["status", "state", "outcome"] {
+        preserve_minority_labels(arr, key, &mut keep);
+    }
+
     // 3. Statistical anomalies (MAD-based robust z-score)
     let anomaly_indices = detect_anomalies(arr, &docs, config.anomaly_z);
     for i in anomaly_indices {
@@ -98,4 +105,28 @@ pub fn select_array(arr: &[Value], config: &JsonCompressorConfig, collapsed: &mu
     );
 
     Value::Array(output)
+}
+
+fn preserve_minority_labels(arr: &[Value], key: &str, keep: &mut [bool]) {
+    let mut counts = std::collections::HashMap::new();
+    for label in arr
+        .iter()
+        .filter_map(|v| v.get(key).and_then(Value::as_str))
+    {
+        *counts.entry(label).or_insert(0usize) += 1;
+    }
+    // Use a strict majority of the complete array, so a sparse or mixed field does not
+    // change behavior. At most one label can satisfy the condition.
+    let Some((&majority, _)) = counts.iter().find(|(_, count)| **count > arr.len() / 2) else {
+        return;
+    };
+    for (i, record) in arr.iter().enumerate() {
+        if record
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|label| label != majority)
+        {
+            keep[i] = true;
+        }
+    }
 }
