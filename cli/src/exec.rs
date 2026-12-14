@@ -199,7 +199,7 @@ mod tests {
             shorten_command_output(&text, &store, RETRIEVE_TOOL).expect("long output is shortened");
         assert!(short.len() < text.len() / 2);
         assert!(short.contains("error[E0425]: cannot find value `x` in this scope"));
-        assert!(short.contains("lines elided (retoken)"));
+        assert!(short.contains("lines …]"));
         let handle = short
             .split("handle \"")
             .nth(1)

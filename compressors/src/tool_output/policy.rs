@@ -11,7 +11,7 @@ use super::CompressOptions;
 use crate::ccr::{ccr_marker, CcrStore};
 use crate::code_outline;
 use crate::json::compress_json_heuristic_tracked;
-use crate::logs::{compress_logs, is_recognized_log};
+use crate::logs::{compress_cli_logs, compress_logs, is_recognized_log};
 use crate::pipeline::CompressionStats;
 
 /// A turn that reads at least this many files at once is surveying: it needs the shape of
@@ -106,11 +106,13 @@ pub fn shorten_command_output(text: &str, store: &CcrStore, retrieve_tool: &str)
             if text.lines().count() < log_line_threshold() || !is_recognized_log(text) {
                 return None;
             }
-            compress_logs(text)
+            compress_cli_logs(text)
         }
     };
     let handle = CcrStore::handle(text.as_bytes());
-    let replacement = format!("{}\n{}", compressed, ccr_marker(&handle, retrieve_tool));
+    let replacement = format!(
+        "{compressed}\n[ReToken: full output via `{retrieve_tool}`, handle \"{handle}\". Deferred? Use ToolSearch.]"
+    );
     if !saves_enough(&replacement, text) {
         return None;
     }

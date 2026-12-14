@@ -152,8 +152,9 @@ fn is_important_line(line: &str) -> bool {
 }
 
 /// Marker previously emitted by ReToken, kept on re-compression for idempotency.
-static LOG_MARKER_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"lines elided \(retoken\)").expect("LOG_MARKER_RE must compile"));
+static LOG_MARKER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"lines elided \(retoken\)|^\[… \d+ lines …\]$").expect("LOG_MARKER_RE must compile")
+});
 
 /// Compresses log/command output using advanced heuristics:
 ///
@@ -167,6 +168,27 @@ static LOG_MARKER_RE: LazyLock<Regex> =
 /// detects Rust panics, .rs/.py/.js/.ts file locations, and handles mixed
 /// important/unimportant runs more efficiently.
 pub fn compress_logs_heuristic(log: &str, keep_head: usize, keep_tail: usize) -> String {
+    compress_logs_with_markers(log, keep_head, keep_tail, false)
+}
+
+/// The local wrapper includes a separate recovery marker, so gaps only need exact line counts.
+pub(crate) fn compress_cli_logs(log: &str) -> String {
+    compress_logs_with_markers(log, 8, 15, true)
+}
+
+fn compress_logs_with_markers(
+    log: &str,
+    keep_head: usize,
+    keep_tail: usize,
+    compact: bool,
+) -> String {
+    let marker = |count| {
+        if compact {
+            format!("[… {count} lines …]")
+        } else {
+            format!("... [{count}] lines elided (retoken) ...")
+        }
+    };
     let lines: Vec<&str> = log.lines().collect();
     let n = lines.len();
 
@@ -263,7 +285,7 @@ pub fn compress_logs_heuristic(log: &str, keep_head: usize, keep_tail: usize) ->
     for (i, line) in lines.iter().enumerate() {
         if keep[i] {
             if elided_run > 0 {
-                output.push(format!("... [{}] lines elided (retoken) ...", elided_run));
+                output.push(marker(elided_run));
                 elided_run = 0;
             }
             output.push(line.to_string());
@@ -272,7 +294,7 @@ pub fn compress_logs_heuristic(log: &str, keep_head: usize, keep_tail: usize) ->
         }
     }
     if elided_run > 0 {
-        output.push(format!("... [{}] lines elided (retoken) ...", elided_run));
+        output.push(marker(elided_run));
     }
 
     let result = output.join("\n");

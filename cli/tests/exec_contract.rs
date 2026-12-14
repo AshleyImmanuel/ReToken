@@ -80,7 +80,11 @@ fn pasted_log_stays_verbatim_in_source() {
     let row = "2026-12-14T12:00:00 INFO build target worker compiled successfully in 19ms\n";
     let warning = "2026-12-14T12:00:00 WARN stale invoice schema";
     let failure = "2026-12-14T12:00:00 ERROR currencyCode is missing";
-    let log = format!("{}{warning}\n{failure}\n{}", row.repeat(100), row.repeat(100));
+    let log = format!(
+        "{}{warning}\n{failure}\n{}",
+        row.repeat(100),
+        row.repeat(100)
+    );
     let source = format!("EXAMPLE = \"\"\"\n{log}\"\"\"\n");
     assert_eq!(
         scratch.capture("example.py", source.as_bytes()),
