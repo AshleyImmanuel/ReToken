@@ -37,11 +37,39 @@ When the output ends with a `[ReToken: ... handle "ccr:..." ...]` marker, call t
 Run commands directly when you need their exact full output: `git diff`, `git show`, reading files, or anything you will parse.
 "#;
 
+const CODEX_SKILL: &str = r#"---
+name: retoken
+description: Shrink noisy local build, test and lint logs before Codex truncates them. Use only with ReToken and its recovery tool.
+---
+
+For standalone builds, tests and linters expected to print a lot, prefer `retoken exec -- <command>`, such as `retoken exec -- cargo test`. It preserves the exit code. Run file reads, pipes, interactive commands, and output that will be parsed directly. Don't wrap a command that's already filtered.
+
+If a ReToken marker names a recovery tool, use that tool and its handle to recover missing evidence. Prefer a line range or pattern over the entire log. If ReToken or recovery is unavailable, use ordinary commands. Don't change routing or approvals.
+"#;
+
+const ANTIGRAVITY_HOOKS: &str = r#"{
+  "retoken-output": {
+    "PostToolUse": [
+      {
+        "matcher": "^run_command$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "retoken hook antigravity-output",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+
 /// The `mcp_config.json` entry that registers the retrieval server in Antigravity.
 const ANTIGRAVITY_MCP_SNIPPET: &str =
     r#"{ "mcpServers": { "retoken": { "command": "retoken", "args": ["mcp"] } } }"#;
 
-pub fn run_init(antigravity: bool) -> anyhow::Result<()> {
+pub fn run_init(antigravity: bool, codex: bool, antigravity_hook: bool) -> anyhow::Result<()> {
     println!("Initializing ReToken agent guidance in the current directory...");
     for line in write_guidance(Path::new("."), antigravity)? {
         println!("{line}");
@@ -50,7 +78,21 @@ pub fn run_init(antigravity: bool) -> anyhow::Result<()> {
         "
 Done. Claude Code loads project skills from .claude/skills when it starts in this directory."
     );
-    if antigravity {
+    if codex {
+        println!(
+            "{}",
+            write_new(Path::new(".agents/skills/retoken/SKILL.md"), CODEX_SKILL)?
+        );
+        println!("Register recovery once with: codex mcp add retoken -- retoken mcp");
+    }
+    if antigravity_hook {
+        println!(
+            "{}",
+            write_new(Path::new(".agents/hooks.json"), ANTIGRAVITY_HOOKS)?
+        );
+        println!("If hooks.json already exists, merge this entry manually:\n{ANTIGRAVITY_HOOKS}");
+    }
+    if antigravity || antigravity_hook {
         println!(
             "Antigravity also needs the retrieval tool. Add this to ~/.gemini/config/mcp_config.json              (all projects) or .agents/mcp_config.json (this project), then restart Antigravity:
   {ANTIGRAVITY_MCP_SNIPPET}"
@@ -77,13 +119,18 @@ fn write_guidance(root: &Path, antigravity: bool) -> anyhow::Result<Vec<String>>
 
 /// Creates `path` with `content` unless it already exists.
 fn write_new(path: &Path, content: &str) -> anyhow::Result<String> {
-    if path.exists() {
-        return Ok(format!("{} already exists, skipping.", path.display()));
-    }
+    use std::io::Write;
+
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    fs::write(path, content)?;
+    match fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => file.write_all(content.as_bytes())?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Ok(format!("{} already exists, skipping.", path.display()));
+        }
+        Err(e) => return Err(e.into()),
+    }
     Ok(format!("Created {}", path.display()))
 }
 

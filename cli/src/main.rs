@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand};
 use retoken_core::telemetry;
 
 pub mod analyze;
+mod antigravity;
 pub mod cache_cmd;
 pub mod daemon;
 pub mod doctor;
@@ -38,6 +39,12 @@ pub enum Commands {
         /// commands through `retoken exec`
         #[arg(long)]
         antigravity: bool,
+        /// Also add the Codex project skill for noisy command output.
+        #[arg(long)]
+        codex: bool,
+        /// Also add the Antigravity output-only hook (requires ReToken MCP).
+        #[arg(long, conflicts_with = "antigravity")]
+        antigravity_hook: bool,
     },
     /// Run a command and print its output with noise removed (errors and summaries kept).
     /// For agents whose traffic cannot go through the proxy, such as the Antigravity app
@@ -105,6 +112,9 @@ pub enum HookAction {
     /// Run as Claude Code's PreToolUse hook for Bash and PowerShell (reads the call on stdin)
     #[command(hide = true, alias = "claude-bash")]
     ClaudeTool,
+    /// Filter the completed Antigravity tool result from stdin.
+    #[command(hide = true)]
+    AntigravityOutput,
     /// Run as Claude Code's SessionStart hook (prints the terse-mode persona with --terse)
     #[command(hide = true)]
     ClaudeSession {
@@ -138,7 +148,9 @@ async fn main() -> anyhow::Result<()> {
         Commands::Mcp
             | Commands::Exec { .. }
             | Commands::Hook {
-                action: HookAction::ClaudeTool | HookAction::ClaudeSession { .. }
+                action: HookAction::ClaudeTool
+                    | HookAction::ClaudeSession { .. }
+                    | HookAction::AntigravityOutput
             }
     ) {
         telemetry::init_tracing();
@@ -153,8 +165,12 @@ async fn main() -> anyhow::Result<()> {
         Commands::Analyze { path } => {
             analyze::run_analyze(path)?;
         }
-        Commands::Init { antigravity } => {
-            init::run_init(antigravity)?;
+        Commands::Init {
+            antigravity,
+            codex,
+            antigravity_hook,
+        } => {
+            init::run_init(antigravity, codex, antigravity_hook)?;
         }
         Commands::Exec { command } => {
             let code = exec::run_exec(command)?;
@@ -179,6 +195,7 @@ async fn main() -> anyhow::Result<()> {
             HookAction::Install { no_terse } => hook::install(!no_terse)?,
             HookAction::Uninstall => hook::uninstall()?,
             HookAction::ClaudeTool => hook::run_claude_tool_hook()?,
+            HookAction::AntigravityOutput => antigravity::run_output_hook()?,
             HookAction::ClaudeSession { terse } => hook::run_claude_session_hook(terse)?,
         },
         Commands::Update {

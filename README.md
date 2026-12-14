@@ -93,6 +93,7 @@ retoken wrap claude                     # starts the proxy and runs Claude Code 
 
 ```bash
 codex mcp add retoken -- retoken mcp     # register retrieval once
+retoken init --codex                    # project skill: wrap noisy commands before Codex truncates them
 retoken wrap codex          # works with a ChatGPT plan or an API key, for every agent Codex starts
 ```
 
@@ -170,7 +171,9 @@ The app's model traffic goes through Google's own service and cannot be redirect
 retoken init --antigravity
 ```
 
-See [`docs/antigravity.md`](docs/antigravity.md) for the MCP setup and what `retoken exec` keeps.
+On Antigravity versions supporting `PostToolUse.overwriteResult`, register ReToken MCP first, then use `retoken init --antigravity-hook` instead of the workspace rule. The opt-in hook shortens recognized output from completed build/test commands without re-running them or changing permissions. It skips file reads, shell pipelines, background commands and unknown result shapes; the original is available through `retoken_retrieve`. Existing hook files are never overwritten.
+
+See [`docs/antigravity.md`](docs/antigravity.md) for MCP setup and what `retoken exec` keeps.
 
 </details>
 
