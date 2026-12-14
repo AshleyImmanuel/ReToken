@@ -1,7 +1,7 @@
 //! `retoken exec -- <command>`: runs a command and prints its output with the noise removed,
 //! for agents whose model traffic cannot go through the proxy (for example the Antigravity
-//! app). Short output is printed unchanged. Long output keeps its first and last lines and
-//! every error, failure, warning and test-summary line; the full original is saved to the
+//! app). Source and unrecognized output are printed unchanged. Recognizable logs and JSON
+//! diagnostics retain failure details; when shortened, the full original is saved to the
 //! local store and a marker tells the model how to fetch it with `retoken_retrieve`.
 
 use anyhow::Context;
@@ -18,9 +18,9 @@ const RETRIEVE_TOOL: &str = "retoken_retrieve";
 /// Runs `command`, prints its (possibly shortened) output and returns its exit code.
 pub fn run_exec(command: Vec<String>) -> anyhow::Result<i32> {
     let (output, status) = run_captured(&command)?;
-    let text = String::from_utf8_lossy(&output);
-    let printed = CcrStore::open(None).ok().and_then(|store| {
-        let short = shorten_command_output(&text, &store, RETRIEVE_TOOL);
+    let printed = std::str::from_utf8(&output).ok().and_then(|text| {
+        let store = CcrStore::open(None).ok()?;
+        let short = shorten_command_output(text, &store, RETRIEVE_TOOL);
         // Antigravity users may never run the proxy, whose hourly collection is otherwise the
         // only thing that removes stale originals. Collect only when this run stored one.
         if short.is_some() {
@@ -170,6 +170,44 @@ mod tests {
             .expect("marker names a handle");
         let original = store.retrieve(handle).unwrap().expect("original is stored");
         assert_eq!(original, text.as_bytes());
+    }
+
+    #[test]
+    fn long_source_output_is_left_alone() {
+        let store = CcrStore::open_in_memory().unwrap();
+        let mut source =
+            String::from("def invoice_total(amount, tax):\n    return round(amount + tax, 2)\n");
+        for i in 0..400 {
+            source.push_str(&format!(
+                "    item_{i:03} = {i} * 2  # warning is an ordinary word here\n"
+            ));
+        }
+        assert!(shorten_command_output(&source, &store, RETRIEVE_TOOL).is_none());
+        assert_eq!(store.count(), 0);
+    }
+
+    #[test]
+    fn long_json_keeps_complete_failed_record_and_retrieves_original() {
+        let store = CcrStore::open_in_memory().unwrap();
+        let mut records: Vec<_> = (0..160)
+            .map(|id| serde_json::json!({"id": id, "status": "ok", "message": "completed"}))
+            .collect();
+        let failed = serde_json::json!({
+            "id": 80, "status": "failed", "message": "Invoice INV-482 rounded incorrectly"
+        });
+        records[80] = failed.clone();
+        let original = serde_json::to_string_pretty(&records).unwrap();
+        let short = shorten_command_output(&original, &store, RETRIEVE_TOOL).unwrap();
+        assert!(short.len() < original.len() / 2);
+        let (json, _) = short.split_once('\n').unwrap();
+        let kept: Vec<serde_json::Value> = serde_json::from_str(json).unwrap();
+        assert!(kept.contains(&failed));
+        let handle = CcrStore::handle(original.as_bytes());
+        assert!(short.contains(&handle));
+        assert_eq!(
+            store.retrieve(&handle).unwrap().unwrap(),
+            original.as_bytes()
+        );
     }
 
     #[test]

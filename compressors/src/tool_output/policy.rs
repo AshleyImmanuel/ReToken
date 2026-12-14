@@ -1,8 +1,10 @@
 //! Decides what happens to one tool output: kept verbatim, replaced by a duplicate marker
 //! (lossless), or elided with a recovery marker (lossy, needs a retrieval tool).
 
+use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 use tracing::{debug, warn};
 
 use super::calls::ToolCall;
@@ -82,24 +84,53 @@ pub fn log_line_threshold() -> usize {
         .unwrap_or(15)
 }
 
-/// Shortens one command's output the way the proxy shortens command output in a conversation,
-/// for callers outside the proxy (`retoken exec`). Uses the same size and line thresholds and
-/// the same minimum savings. The original is stored first; `None` means print `text` as is
-/// (too small, not worth eliding, or the store failed).
+// Only apply the destructive line-based path to recognizable diagnostic output.
+static LOG_RECORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|level=(?:trace|debug|info|warn|warning|error|fatal)\b|\[(?:trace|debug|info|warn|warning|error|fatal)\]|(?:INFO|DEBUG|WARN|WARNING|ERROR|FATAL)[: ]|(?:Compiling|Checking|Downloading|Fetching)\s+\S|(?:test\s+\S+.*\.\.\.\s+(?:ok|FAILED|ignored)|\S+::\S+\s+(?:PASSED|FAILED|SKIPPED|ERROR))\b)")
+        .expect("LOG_RECORD must compile")
+});
+
+/// Condenses structured diagnostics as JSON, or recognized logs as text. Other command
+/// output may be source or prose needed for an edit, so it is kept verbatim.
 pub fn shorten_command_output(text: &str, store: &CcrStore, retrieve_tool: &str) -> Option<String> {
-    if text.len() < ccr_size_threshold() || text.lines().count() < log_line_threshold() {
+    if text.len() < ccr_size_threshold() {
         return None;
     }
-    let compressed = compress_logs(text);
-    if !saves_enough(&compressed, text) {
+    let compressed = match serde_json::from_str::<Value>(text) {
+        Ok(value) if value.is_array() || value.is_object() => {
+            let (value, collapsed) = compress_json_heuristic_tracked(
+                &value,
+                "Original array entries are available via the recovery handle below.",
+            );
+            if !collapsed {
+                return None;
+            }
+            serde_json::to_string(&value).ok()?
+        }
+        Ok(_) => return None,
+        Err(_) => {
+            // A valid structured payload never goes through line cutting. Likewise, a
+            // partial JSON object/array is ambiguous unless the text is clearly logging.
+            if text.lines().count() < log_line_threshold()
+                || text
+                    .lines()
+                    .filter(|line| LOG_RECORD.is_match(line))
+                    .take(3)
+                    .count()
+                    < 3
+            {
+                return None;
+            }
+            compress_logs(text)
+        }
+    };
+    let handle = CcrStore::handle(text.as_bytes());
+    let replacement = format!("{}\n{}", compressed, ccr_marker(&handle, retrieve_tool));
+    if !saves_enough(&replacement, text) {
         return None;
     }
     match store.store(text.as_bytes(), "tool_output") {
-        Ok(handle) => Some(format!(
-            "{}\n{}",
-            compressed,
-            ccr_marker(&handle, retrieve_tool)
-        )),
+        Ok(_) => Some(replacement),
         Err(e) => {
             warn!("CCR store failed, keeping output verbatim: {}", e);
             None

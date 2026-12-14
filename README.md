@@ -62,6 +62,10 @@ These savings come on top of Claude Code's own prompt caching. The biggest chang
 
 Download the archive for your platform from the [latest release](https://github.com/AshleyImmanuel/ReToken/releases/latest) (Linux x86_64, macOS Intel and Apple Silicon, Windows x86_64; checksums in `checksums.txt`) and put `retoken` on your `PATH`.
 
+**macOS, no sudo:** From a checkout, run `bash scripts/install-macos.sh`. It selects the native Apple Silicon or Intel build (including when Terminal runs under Rosetta), checks SHA-256, and installs or replaces only `~/.local/bin/retoken`. Append an explicit tag such as `v1.3.2` to pin the version. Add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` if needed, reopen Terminal, and run `retoken --version` to confirm the binary on your PATH. Running the installer again upgrades the same file without touching settings.
+
+For a GUI MCP client that doesn't inherit your terminal's PATH, set its MCP command to the **absolute** path to the installed binary (for example, `/Users/you/.local/bin/retoken`), with `["mcp"]` as args. The standalone CLI and the separately published desktop `.mcpb` bundle have independent release versions. CI runs the native CLI and MCP smoke checks on macOS 15 for both architectures.
+
 Or build from source with a recent stable Rust toolchain:
 
 ```bash

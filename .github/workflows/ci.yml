@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@v7
 
@@ -34,3 +34,15 @@ jobs:
 
       - name: Build Workspace
         run: cargo build --workspace
+
+      - name: Verify native macOS CLI and MCP
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          case "${{ matrix.os }}" in
+            macos-15-intel) arch=x86_64 ;;
+            *) arch=arm64 ;;
+          esac
+          version=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
+          bash -n scripts/install-macos.sh
+          python3 scripts/smoke-macos.py target/debug/retoken "$arch" "$version"
