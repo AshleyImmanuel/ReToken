@@ -73,6 +73,7 @@ fn gateway(upstream: &str, terse: bool) -> Router {
         gemini_base_url: upstream.to_string(),
         cache_enabled: true,
         terse_mode: terse,
+        gemini_terse_mode: terse,
         allow_private_upstreams: true, // mock upstream on 127.0.0.1
         ..Default::default()
     };
@@ -277,4 +278,28 @@ async fn code_assist_sign_in_traffic_is_rejected() {
     let resp = app.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), 400);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn default_gemini_proxy_does_not_insert_a_persona() {
+    let (upstream, _) = start_mock_gemini().await;
+    let config = AppConfig {
+        gemini_base_url: upstream,
+        allow_private_upstreams: true,
+        ..Default::default()
+    };
+    let app = gateway::app(config, Arc::new(CcrStore::open_in_memory().unwrap())).unwrap();
+    let request = json!({
+        "systemInstruction": {"parts": [{"text": "Keep all technical details."}]},
+        "contents": [{"role": "user", "parts": [{"text": "Explain this log."}]}]
+    });
+    let (status, response) = send(
+        &app,
+        "/v1beta/models/gemini-4-hydrogen:generateContent",
+        Some("k"),
+        &request,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(response["echo"]["body"], request);
 }

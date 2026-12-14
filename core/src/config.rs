@@ -34,6 +34,8 @@ pub struct AppConfig {
     /// Whether the terse-mode persona ([`DEFAULT_PERSONA_PROMPT`]) is injected (default: true).
     /// It shortens prose replies only: code, commands, files and commits are written normally.
     pub terse_mode: bool,
+    /// Opt into appending the terse persona to Gemini requests (default: false).
+    pub gemini_terse_mode: bool,
     /// Terse mode for Claude Code subagent requests only (default: false). Subagent replies are
     /// read by the main agent, so shortening them saves output tokens and the main agent's
     /// context without changing what the user reads.
@@ -152,6 +154,7 @@ impl Default for AppConfig {
             max_cache_entries: 1024,
             max_cache_bytes: 256 * 1024 * 1024,
             terse_mode: true,
+            gemini_terse_mode: false,
             subagent_terse_mode: false,
             shared_preamble_breakpoint: true,
             subagent_context_lift: true,
@@ -222,6 +225,9 @@ impl AppConfig {
         }
         if let Some(v) = parse_env_var("RETOKEN_TERSE_MODE") {
             self.terse_mode = v;
+        }
+        if let Some(v) = parse_env_var("RETOKEN_GEMINI_TERSE_MODE") {
+            self.gemini_terse_mode = v;
         }
         if let Some(v) = parse_env_var("RETOKEN_SUBAGENT_TERSE_MODE") {
             self.subagent_terse_mode = v;

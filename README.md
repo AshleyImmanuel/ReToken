@@ -254,6 +254,7 @@ ReToken reads `retoken.json`, `.retoken.json` or `.retoken/config.json` from the
 | `terse_mode` | `RETOKEN_TERSE_MODE` | `true` | Ask the model for terse prose replies (also read by the `retoken hook` session hook) |
 | `subagent_context_lift` | `RETOKEN_SUBAGENT_CONTEXT_LIFT` | `true` | Multi-agent: move each Claude Code subagent's shared opening context into the cached system prompt so sibling agents read it instead of writing it (see [Multi-agent runs](#multi-agent-runs)) |
 | `shared_preamble_breakpoint` | `RETOKEN_SHARED_PREAMBLE_BREAKPOINT` | `true` | Cache breakpoint after the reminders a conversation starts with, when the client has not placed one (Claude Code does for the main agent, not for subagents); only cache markers change |
+| `gemini_terse_mode` | `RETOKEN_GEMINI_TERSE_MODE` | `false` | Opt into adding the terse persona to Gemini when global terse mode is enabled |
 | `subagent_terse_mode` | `RETOKEN_SUBAGENT_TERSE_MODE` | `false` | Terse replies for Claude Code subagents only (their replies are read by the main agent, not by you) |
 | `ccr_enabled` | `RETOKEN_CCR_ENABLED` | `false` | Proxy-side replay of `retoken_retrieve` calls (experimental) |
 | `cache_enabled` | `RETOKEN_CACHE_ENABLED` | `true` | Exact-match response cache for deterministic requests |

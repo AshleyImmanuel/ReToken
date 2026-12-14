@@ -39,7 +39,8 @@ pub fn optimize_payload(
 
     // A session started with `retoken hook install` already carries the persona in its
     // opening message; adding it to the system prompt as well would only cost tokens.
-    let terse = (config.terse_mode || (config.subagent_terse_mode && is_subagent))
+    let terse = (format != WireFormat::Gemini || config.gemini_terse_mode)
+        && (config.terse_mode || (config.subagent_terse_mode && is_subagent))
         && !compressors::inject::opening_messages_contain(
             json_body,
             retoken_core::config::PERSONA_MARKER,

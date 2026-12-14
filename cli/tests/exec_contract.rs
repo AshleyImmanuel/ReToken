@@ -73,3 +73,26 @@ fn exec_preserves_source_and_binary_output_and_keeps_rare_json_outcomes() {
     assert!(compressed.contains(&records[80]));
     assert!(trimmed.len() < full.len() / 5);
 }
+
+#[test]
+fn pasted_log_stays_verbatim_in_source() {
+    let scratch = Scratch::new();
+    let row = "2026-12-14T12:00:00 INFO build target worker compiled successfully in 19ms\n";
+    let warning = "2026-12-14T12:00:00 WARN stale invoice schema";
+    let failure = "2026-12-14T12:00:00 ERROR currencyCode is missing";
+    let log = format!("{}{warning}\n{failure}\n{}", row.repeat(100), row.repeat(100));
+    let source = format!("EXAMPLE = \"\"\"\n{log}\"\"\"\n");
+    assert_eq!(
+        scratch.capture("example.py", source.as_bytes()),
+        source.as_bytes()
+    );
+    assert_eq!(
+        scratch.capture("example", source.as_bytes()),
+        source.as_bytes()
+    );
+
+    let trimmed = String::from_utf8(scratch.capture("build.log", log.as_bytes())).unwrap();
+    assert!(trimmed.len() < log.len() / 2);
+    assert!(trimmed.contains(warning));
+    assert!(trimmed.contains(failure));
+}

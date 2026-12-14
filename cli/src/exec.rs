@@ -9,6 +9,7 @@ use compressors::ccr::store::MAX_AGE_SECS;
 use compressors::ccr::CcrStore;
 use compressors::tool_output::shorten_command_output;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 
@@ -18,16 +19,18 @@ const RETRIEVE_TOOL: &str = "retoken_retrieve";
 /// Runs `command`, prints its (possibly shortened) output and returns its exit code.
 pub fn run_exec(command: Vec<String>) -> anyhow::Result<i32> {
     let (output, status) = run_captured(&command)?;
-    let printed = std::str::from_utf8(&output).ok().and_then(|text| {
-        let store = CcrStore::open(None).ok()?;
-        let short = shorten_command_output(text, &store, RETRIEVE_TOOL);
-        // Antigravity users may never run the proxy, whose hourly collection is otherwise the
-        // only thing that removes stale originals. Collect only when this run stored one.
-        if short.is_some() {
-            store.gc(MAX_AGE_SECS);
-        }
-        short
-    });
+    let printed = if is_verbatim_file_read(&command) {
+        None
+    } else {
+        std::str::from_utf8(&output).ok().and_then(|text| {
+            let store = CcrStore::open(None).ok()?;
+            let short = shorten_command_output(text, &store, RETRIEVE_TOOL);
+            if short.is_some() {
+                store.gc(MAX_AGE_SECS);
+            }
+            short
+        })
+    };
     let mut stdout = std::io::stdout().lock();
     match printed {
         Some(short) => {
@@ -38,6 +41,40 @@ pub fn run_exec(command: Vec<String>) -> anyhow::Result<i32> {
     }
     stdout.flush()?;
     Ok(exit_code(status))
+}
+
+/// Keep direct source and document reads verbatim, even if they contain pasted logs.
+/// Explicit .log and .json inputs still follow the diagnostic compression policy.
+fn is_verbatim_file_read(command: &[String]) -> bool {
+    let Some((program, args)) = command.split_first() else {
+        return false;
+    };
+    let program = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    let name = program.strip_suffix(".exe").unwrap_or(&program);
+    match name {
+        "cat" => {
+            let files = match args.split_first() {
+                Some((flag, rest)) if flag == "--" => rest,
+                _ => args,
+            };
+            files.is_empty()
+                || !files.iter().all(|file| {
+                    !file.starts_with('-')
+                        && Path::new(file)
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| {
+                                ext.eq_ignore_ascii_case("log") || ext.eq_ignore_ascii_case("json")
+                            })
+                })
+        }
+        "bat" | "head" | "tail" | "nl" | "less" | "more" => true,
+        _ => false,
+    }
 }
 
 /// Runs the command with stdout and stderr captured into one buffer, in arrival order.

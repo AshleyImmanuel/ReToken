@@ -124,7 +124,11 @@ fn write_new(path: &Path, content: &str) -> anyhow::Result<String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    match fs::OpenOptions::new().write(true).create_new(true).open(path) {
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
         Ok(mut file) => file.write_all(content.as_bytes())?,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             return Ok(format!("{} already exists, skipping.", path.display()));
