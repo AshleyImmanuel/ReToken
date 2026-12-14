@@ -45,6 +45,30 @@ static TROUBLE_PHRASE_RE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("TROUBLE_PHRASE_RE must compile")
 });
 
+// Only apply the destructive line-based path to recognizable diagnostic output.
+static LOG_RECORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|level=(?:trace|debug|info|warn|warning|error|fatal)\b|\[(?:trace|debug|info|warn|warning|error|fatal)\]|(?:INFO|DEBUG|WARN|WARNING|ERROR|FATAL)[: ]|(?:Compiling|Checking|Downloading|Fetching)\s+\S|(?:test\s+\S+.*\.\.\.\s+(?:ok|FAILED|ignored)|\S+::\S+\s+(?:PASSED|FAILED|SKIPPED|ERROR))\b)")
+        .expect("LOG_RECORD must compile")
+});
+
+pub(crate) fn is_recognized_log(text: &str) -> bool {
+    text.lines()
+        .filter(|line| LOG_RECORD.is_match(line))
+        .take(3)
+        .count()
+        >= 3
+}
+
+// These formats explicitly report success rather than guessing it from line shape.
+static ROUTINE_SUCCESS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:(?:\S+::\S+\s+PASSED)(?:\s+\[\s*\d+%\])?\s*$|test\s+\S+\s+\.\.\.\s+ok\s*$|\S+(?:\s+\S+)*\s+status=(?:ok|success)\b|\d{4}-\d{2}-\d{2}[T ]\S+\s+INFO\s+build target\s+\S+\s+compiled successfully(?:\s+in\s+\S+)?\s*$)")
+        .expect("ROUTINE_SUCCESS_RE must compile")
+});
+
+static ATTEMPT_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*attempt\s+[0-9]+:\s*").expect("ATTEMPT_PREFIX_RE must compile")
+});
+
 /// True for a rule line that separates report sections (`======`, `------`, `______`).
 fn is_separator(line: &str) -> bool {
     let t = line.trim();
@@ -154,13 +178,25 @@ pub fn compress_logs_heuristic(log: &str, keep_head: usize, keep_tail: usize) ->
     // Mark which lines to keep
     let mut keep = vec![false; n];
 
-    // Head anchors
-    for item in keep.iter_mut().take(keep_head.min(n)) {
-        *item = true;
+    // Preserve the context at both ends, but avoid filling the anchors with
+    // dozens of explicit success rows. Keep one example at each end.
+    let routine_success: Vec<bool> = lines
+        .iter()
+        .map(|line| {
+            ROUTINE_SUCCESS_RE.is_match(line)
+                && !is_important_line(line)
+                && !TROUBLE_PHRASE_RE.is_match(line)
+        })
+        .collect();
+    let mut first_example = false;
+    for i in 0..keep_head.min(n) {
+        keep[i] = !routine_success[i] || !first_example;
+        first_example |= routine_success[i];
     }
-    // Tail anchors
-    for item in keep.iter_mut().take(n).skip(n.saturating_sub(keep_tail)) {
-        *item = true;
+    let mut last_example = false;
+    for i in (n.saturating_sub(keep_tail)..n).rev() {
+        keep[i] |= !routine_success[i] || !last_example;
+        last_example |= routine_success[i];
     }
     // Routine lines: shapes the log repeats.
     let failures: Vec<usize> = (0..n)
@@ -181,21 +217,28 @@ pub fn compress_logs_heuristic(log: &str, keep_head: usize, keep_tail: usize) ->
     let repetitive = routine as f64 / nonblank as f64 >= MIN_ROUTINE_SHARE;
 
     // Signal lines, plus context around each failure line
-    let mut trouble_shapes_seen: HashSet<&str> = HashSet::new();
+    let mut trouble_messages_seen: HashSet<&str> = HashSet::new();
+    let recognized = repetitive && is_recognized_log(log);
     for (i, line) in lines.iter().enumerate() {
         if is_important_line(line) || LOG_MARKER_RE.is_match(line) {
             keep[i] = true;
         } else if repetitive && TROUBLE_PHRASE_RE.is_match(line) {
-            // An untagged trouble line is kept once per shape: a retry loop printing
-            // "connection refused, retrying" 200 times costs one line, not 200.
-            let first_of_shape = trouble_shapes_seen.insert(shapes[i].as_str());
-            keep[i] = first_of_shape || !is_routine(i);
+            // Deduplicate only identical diagnostics, ignoring a leading retry counter.
+            // Matching a shape is insufficient: two timeouts can name different services.
+            let msg = ATTEMPT_PREFIX_RE
+                .find(line)
+                .map_or(line.trim(), |m| &line[m.end()..]);
+            let diagnostic_key = if recognized { msg } else { shapes[i].as_str() };
+            let first_of_message = trouble_messages_seen.insert(diagnostic_key);
+            keep[i] |= first_of_message || !is_routine(i);
         }
     }
     for &i in &failures {
         let from = i.saturating_sub(FAILURE_CONTEXT_BEFORE);
         let to = (i + FAILURE_CONTEXT_AFTER).min(n - 1);
-        keep[from..=to].iter_mut().for_each(|k| *k = true);
+        for j in from..=to {
+            keep[j] |= j == i || !routine_success[j];
+        }
         if !repetitive {
             continue;
         }
@@ -246,8 +289,8 @@ pub fn compress_logs_heuristic(log: &str, keep_head: usize, keep_tail: usize) ->
     result
 }
 
-/// Default log compression: keep the first 8 and last 15 lines (commands usually print their
-/// summary at the end) plus every signal line.
+/// Default log compression: preserve diagnostic signal and context from the first 8 and
+/// last 15 lines, sampling repetitive explicit successes rather than repeating them.
 pub fn compress_logs(log: &str) -> String {
     compress_logs_heuristic(log, 8, 15)
 }
@@ -384,6 +427,47 @@ mod tests {
         assert!(out.contains("falling back to defaults"));
         assert!(out.contains("is deprecated"));
         assert!(!out.contains("step 30 done"));
+    }
+
+    #[test]
+    fn keeps_distinct_trouble_even_with_identical_shape() {
+        let mut log: String = (0..80).map(|i| format!("INFO stage {i} ready\n")).collect();
+        for service in ["billing", "search", "export"] {
+            log.push_str(&format!("attempt 1: connection to {service} timed out\n"));
+        }
+        log.push_str(
+            &(80..160)
+                .map(|i| format!("INFO stage {i} ready\n"))
+                .collect::<String>(),
+        );
+        let out = compress_logs(&log);
+        for service in ["billing", "search", "export"] {
+            assert!(out.contains(&format!("connection to {service} timed out")));
+        }
+    }
+
+    #[test]
+    fn noisy_passing_tests_keep_failure_and_summary_without_repeated_anchors() {
+        let mut log: String = (0..100)
+            .map(|i| format!("tests/test_invoice.py::test_invoice_{i:03} PASSED\n"))
+            .collect();
+        let error = "E   AssertionError: expected subtotal 1842 but got 1802";
+        log.push_str(&format!("{error}\n  File \"app/invoice.py\", line 17\n"));
+        log.push_str(
+            &(100..220)
+                .map(|i| format!("tests/test_invoice.py::test_invoice_{i:03} PASSED\n"))
+                .collect::<String>(),
+        );
+        log.push_str(
+            "FAILED tests/test_invoice.py::test_discount_rounding\n1 failed, 220 passed in 3.52s\n",
+        );
+        let out = compress_logs(&log);
+        assert!(out.contains(error));
+        assert!(out.contains("app/invoice.py"));
+        assert!(out.contains("test_discount_rounding"));
+        assert!(out.contains("1 failed, 220 passed"));
+        assert!(!out.contains("test_invoice_001 PASSED"));
+        assert!(out.len() < 700, "{out}");
     }
 
     #[test]

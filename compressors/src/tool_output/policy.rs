@@ -1,10 +1,8 @@
 //! Decides what happens to one tool output: kept verbatim, replaced by a duplicate marker
 //! (lossless), or elided with a recovery marker (lossy, needs a retrieval tool).
 
-use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::LazyLock;
 use tracing::{debug, warn};
 
 use super::calls::ToolCall;
@@ -13,7 +11,7 @@ use super::CompressOptions;
 use crate::ccr::{ccr_marker, CcrStore};
 use crate::code_outline;
 use crate::json::compress_json_heuristic_tracked;
-use crate::logs::compress_logs;
+use crate::logs::{compress_logs, is_recognized_log};
 use crate::pipeline::CompressionStats;
 
 /// A turn that reads at least this many files at once is surveying: it needs the shape of
@@ -84,12 +82,6 @@ pub fn log_line_threshold() -> usize {
         .unwrap_or(15)
 }
 
-// Only apply the destructive line-based path to recognizable diagnostic output.
-static LOG_RECORD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|level=(?:trace|debug|info|warn|warning|error|fatal)\b|\[(?:trace|debug|info|warn|warning|error|fatal)\]|(?:INFO|DEBUG|WARN|WARNING|ERROR|FATAL)[: ]|(?:Compiling|Checking|Downloading|Fetching)\s+\S|(?:test\s+\S+.*\.\.\.\s+(?:ok|FAILED|ignored)|\S+::\S+\s+(?:PASSED|FAILED|SKIPPED|ERROR))\b)")
-        .expect("LOG_RECORD must compile")
-});
-
 /// Condenses structured diagnostics as JSON, or recognized logs as text. Other command
 /// output may be source or prose needed for an edit, so it is kept verbatim.
 pub fn shorten_command_output(text: &str, store: &CcrStore, retrieve_tool: &str) -> Option<String> {
@@ -111,14 +103,7 @@ pub fn shorten_command_output(text: &str, store: &CcrStore, retrieve_tool: &str)
         Err(_) => {
             // A valid structured payload never goes through line cutting. Likewise, a
             // partial JSON object/array is ambiguous unless the text is clearly logging.
-            if text.lines().count() < log_line_threshold()
-                || text
-                    .lines()
-                    .filter(|line| LOG_RECORD.is_match(line))
-                    .take(3)
-                    .count()
-                    < 3
-            {
+            if text.lines().count() < log_line_threshold() || !is_recognized_log(text) {
                 return None;
             }
             compress_logs(text)
